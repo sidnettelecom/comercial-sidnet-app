@@ -1,0 +1,608 @@
+<?php
+/**
+ * DRE da Sidnet (pedido do ALEX, 2026-11-29): o resultado de cada mês montado com o que o IXC tem,
+ * contando o mês PELO PAGAMENTO (o que entrou e saiu do caixa no mês).
+ *
+ *  - Entradas: contas a receber (fn_areceber) com data de pagamento no mês.
+ *  - Saídas:   contas a pagar (fn_apagar) com data de pagamento no mês.
+ *  Cada lançamento traz a conta contábil (plano de contas do IXC). Em "Ligar contas" o admin diz em que linha
+ *  da DRE cada conta entra. Conta a pagar sem linha aparece em "Sem lugar na DRE" (nada fica de fora).
+ *
+ * Só LÊ o IXC. Os lançamentos puxados ficam guardados aqui (dre_lanc) para comparar os meses
+ * (mês anterior, médias de 3/6/12 meses, mesmo mês do ano passado, meta em % da receita).
+ *
+ * Conferência: cada linha abre até os lançamentos (com o ID do IXC), o mês baixa em CSV, o gestor digita
+ * os totais do relatório do IXC para ver se bate e marca o mês como conferido. Se puxar de novo e o total mudar,
+ * o selo avisa.
+ */
+declare(strict_types=1);
+
+require_once __DIR__ . '/base.php';
+require_once __DIR__ . '/comissoes.php'; // mes_nome(), mes_soma(), dinheiro()
+require_once __DIR__ . '/rh.php';        // rh_rs()
+
+/** Grupos da DRE, na ordem. sinal: +1 soma no resultado, -1 tira. 'out' fica fora do lucro (só no caixa). */
+const DRE_GRUPOS = [
+    'rec' => ['Receita bruta', 1],
+    'ded' => ['(−) Impostos e deduções', -1],
+    'cus' => ['(−) Custos da operação', -1],
+    'adm' => ['(−) Despesas administrativas', -1],
+    'com' => ['(−) Despesas comerciais', -1],
+    'fin' => ['(−) Despesas financeiras', -1],
+    'out' => ['Fora do lucro (investimentos, empréstimos, sócios)', -1],
+];
+/** Subtotal que aparece depois de cada grupo. */
+const DRE_SUBTOTAIS = ['ded' => 'Receita líquida', 'cus' => 'Lucro bruto (depois dos custos da operação)', 'com' => 'Resultado operacional', 'fin' => 'Lucro líquido do mês'];
+
+/** Linhas da DRE: chave => [grupo, nome]. 'sem' = conta sem linha (aparece como aviso). */
+const DRE_LINHAS = [
+    'rec_mens' => ['rec', 'Mensalidades de internet'],
+    'rec_inst' => ['rec', 'Taxas de instalação e serviços'],
+    'rec_out' => ['rec', 'Outras receitas (multas, juros recebidos, equipamentos)'],
+    'ded_imp' => ['ded', 'Impostos sobre o faturamento'],
+    'ded_desc' => ['ded', 'Devoluções e estornos a clientes'],
+    'cus_link' => ['cus', 'Link de internet / trânsito IP'],
+    'cus_sal' => ['cus', 'Salários técnicos'],
+    'cus_com' => ['cus', 'Comissões de instalação e recolhimento'],
+    'cus_terc' => ['cus', 'Equipes e serviços de rede (terceiros)'],
+    'cus_mat' => ['cus', 'Fibra, conectores e material'],
+    'cus_poste' => ['cus', 'Aluguel de postes'],
+    'cus_veic' => ['cus', 'Veículos e combustível'],
+    'cus_out' => ['cus', 'Outros custos da operação'],
+    'adm_sal' => ['adm', 'Salários administrativos'],
+    'adm_enc' => ['adm', 'Encargos e benefícios (INSS, FGTS, vale)'],
+    'adm_alug' => ['adm', 'Aluguel'],
+    'adm_ener' => ['adm', 'Energia, água e telefone'],
+    'adm_sis' => ['adm', 'Sistemas e softwares'],
+    'adm_cont' => ['adm', 'Contabilidade e jurídico'],
+    'adm_out' => ['adm', 'Outras despesas administrativas'],
+    'com_com' => ['com', 'Comissões de venda'],
+    'com_mkt' => ['com', 'Marketing e anúncios'],
+    'fin_jur' => ['fin', 'Juros, multas e tarifas bancárias'],
+    'out_inv' => ['out', 'Compra de equipamentos e obras de rede (investimento)'],
+    'out_emp' => ['out', 'Parcelas de empréstimos e financiamentos'],
+    'out_soc' => ['out', 'Retirada dos sócios'],
+    'out_transf' => ['out', 'Transferências entre contas (não é despesa)'],
+];
+
+const DRE_CENARIOS = [
+    'ant' => 'Mês anterior',
+    'm3' => 'Média dos últimos 3 meses',
+    'm6' => 'Média dos últimos 6 meses',
+    'm12' => 'Média dos últimos 12 meses',
+    'ano' => 'Mesmo mês do ano passado',
+    'meta' => 'Meta (% da receita)',
+];
+
+/** Prováveis nomes dos campos no IXC (o primeiro que existir no registro). Dá para fixar no config.php: ixc.dre_campos. */
+const DRE_CAMPOS_PROVAVEIS = [
+    'data' => ['pagamento_data', 'data_pagamento', 'baixa_data', 'data_baixa', 'data_recebimento'],
+    'valor' => ['pagamento_valor', 'valor_pago', 'valor_recebido', 'valor_total_pago'],
+    'conta' => ['id_conta', 'id_planejamento', 'planejamento', 'conta_contabil', 'id_conta_contabil'],
+    'quem' => ['id_cliente', 'id_fornecedor'],
+    'doc' => ['documento', 'nn_boleto', 'obs'],
+];
+const DRE_TABELAS = ['R' => 'fn_areceber', 'P' => 'fn_apagar'];
+
+function dre_tabela(): void
+{
+    db()->exec(<<<SQL
+    CREATE TABLE IF NOT EXISTS dre_lanc (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        mes TEXT NOT NULL,              -- "2026-11" (mês do pagamento)
+        origem TEXT NOT NULL,           -- R = recebido (contas a receber), P = pago (contas a pagar)
+        ixc_id TEXT NOT NULL,           -- ID do título no IXC
+        conta TEXT NOT NULL DEFAULT '', -- código da conta contábil no IXC
+        valor REAL NOT NULL,
+        data TEXT NOT NULL,             -- data do pagamento (aaaa-mm-dd)
+        quem TEXT NOT NULL DEFAULT '',  -- ID do cliente ou fornecedor no IXC
+        doc TEXT NOT NULL DEFAULT '',
+        UNIQUE (mes, origem, ixc_id)
+    );
+    CREATE INDEX IF NOT EXISTS dre_lanc_mes ON dre_lanc (mes, origem, conta);
+    CREATE TABLE IF NOT EXISTS dre_meses (
+        mes TEXT PRIMARY KEY,
+        puxado_em TEXT NOT NULL DEFAULT '',
+        puxado_por TEXT NOT NULL DEFAULT '',
+        n_rec INTEGER NOT NULL DEFAULT 0, tot_rec REAL NOT NULL DEFAULT 0,
+        n_pag INTEGER NOT NULL DEFAULT 0, tot_pag REAL NOT NULL DEFAULT 0,
+        ixc_rec TEXT NOT NULL DEFAULT '', ixc_pag TEXT NOT NULL DEFAULT '', -- totais digitados do relatório do IXC
+        conferido_por TEXT NOT NULL DEFAULT '', conferido_em TEXT NOT NULL DEFAULT '',
+        conf_rec REAL NOT NULL DEFAULT 0, conf_pag REAL NOT NULL DEFAULT 0, -- totais do portal na hora da conferência
+        obs TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS dre_contas (
+        codigo TEXT PRIMARY KEY,        -- código da conta contábil no IXC
+        linha TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS dre_metas (
+        linha TEXT PRIMARY KEY,
+        pct REAL NOT NULL               -- % da receita bruta
+    );
+    CREATE TABLE IF NOT EXISTS dre_cfg (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    SQL);
+}
+
+function dre_cfg(string $k, string $padrao = ''): string
+{
+    $q = db()->prepare('SELECT v FROM dre_cfg WHERE k = ?');
+    $q->execute([$k]);
+    $v = $q->fetchColumn();
+    return $v === false ? $padrao : (string)$v;
+}
+
+function dre_cfg_gravar(string $k, string $v): void
+{
+    db()->prepare('INSERT OR REPLACE INTO dre_cfg (k, v) VALUES (?, ?)')->execute([$k, $v]);
+}
+
+/** Linha onde caem as contas a receber cuja conta não foi ligada (no IXC muitas vêm sem conta ou com a conta do cliente). */
+function dre_linha_padrao_rec(): string
+{
+    $l = dre_cfg('rec_padrao', 'rec_mens');
+    return isset(DRE_LINHAS[$l]) ? $l : 'rec_mens';
+}
+
+function dre_nome_linha(string $l): string
+{
+    return $l === 'sem' ? 'Sem lugar na DRE (ligue a conta)' : (DRE_LINHAS[$l][1] ?? $l);
+}
+
+function dre_grupo_linha(string $l): string
+{
+    return DRE_LINHAS[$l][0] ?? 'sem';
+}
+
+/** "2026-11" válido? */
+function dre_mes_ok(string $m): bool
+{
+    return (bool)preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $m);
+}
+
+/**
+ * Campos usados de cada tabela: ['tabela', 'data', 'valor', 'conta', 'quem', 'doc'].
+ * Descobertos olhando um registro do IXC (os nomes existem mesmo quando vazios) e guardados.
+ */
+function dre_campos(string $origem, bool $descobrir = false): array
+{
+    $tab = DRE_TABELAS[$origem] ?? throw new RuntimeException('Origem inválida.');
+    $fix = (array)((config()['ixc']['dre_campos'] ?? [])[$origem] ?? []);
+    $salvo = json_decode(dre_cfg('campos_' . $origem), true);
+    if (!$descobrir && is_array($salvo) && !empty($salvo['data'])) return array_merge($salvo, array_filter($fix, 'is_string'));
+    require_once __DIR__ . '/ixc.php';
+    $amostra = ixc()->listar($tab, 'id', '0', '>', 1, 'desc')[0] ?? null;
+    if (!$amostra) throw new RuntimeException("O IXC não devolveu nenhum registro de $tab. Confira se o usuário do portal no IXC pode ver o financeiro.");
+    $c = ['tabela' => $tab];
+    foreach (DRE_CAMPOS_PROVAVEIS as $k => $nomes) {
+        $c[$k] = '';
+        foreach ($nomes as $n) if (array_key_exists($n, $amostra)) { $c[$k] = $n; break; }
+    }
+    if ($origem === 'P') {
+        $c['quem'] = array_key_exists('id_fornecedor', $amostra) ? 'id_fornecedor' : $c['quem'];
+        if (function_exists('rixc_campos') && ($cc = rixc_campos()['conta_contabil'] ?? '') !== '' && array_key_exists($cc, $amostra)) $c['conta'] = $cc;
+    }
+    $c = array_merge($c, array_filter($fix, 'is_string'));
+    if ($c['data'] === '') throw new RuntimeException("Não achei em $tab o campo da data de pagamento. Rode no servidor  php server/bin/ixc.php campos $tab  e coloque no config.php: 'dre_campos' => ['$origem' => ['data' => 'NOME_DO_CAMPO']].");
+    dre_cfg_gravar('campos_' . $origem, json_encode($c));
+    return $c;
+}
+
+/** "2026-11-05 10:00:00" / "05/11/2026" -> "2026-11-05" ('' se vazio ou 0000) */
+function dre_data(mixed $v): string
+{
+    $v = trim((string)$v);
+    if (preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $v, $m)) return $m[1] === '0000' ? '' : "$m[1]-$m[2]-$m[3]";
+    if (preg_match('#^(\d{2})/(\d{2})/(\d{4})#', $v, $m)) return "$m[3]-$m[2]-$m[1]";
+    return '';
+}
+
+/**
+ * Puxa do IXC tudo o que foi recebido e pago no mês e troca o que estava guardado desse mês.
+ * Devolve ['R' => [n, total], 'P' => [n, total]].
+ */
+function dre_puxar(string $mes, string $quem = ''): array
+{
+    if (!dre_mes_ok($mes)) throw new RuntimeException('Mês inválido.');
+    if (destino() !== 'ixc') throw new RuntimeException('A DRE só funciona com o IXC.');
+    require_once __DIR__ . '/ixc.php';
+    @set_time_limit(600);
+    $ini = $mes . '-01';
+    $fim = (new DateTimeImmutable($ini))->modify('last day of this month')->format('Y-m-d');
+    $antes = (new DateTimeImmutable($ini))->modify('-1 day')->format('Y-m-d');
+    $out = [];
+    $lotes = [];
+    foreach (DRE_TABELAS as $o => $tab) {
+        $c = dre_campos($o);
+        $linhas = [];
+        for ($pg = 1; $pg <= 80; $pg++) {
+            $lista = ixc()->listar($tab, $c['data'], $antes, '>', 1000, 'asc', $pg, $c['data']);
+            if (!$lista) break;
+            $passou = false;
+            foreach ($lista as $r) {
+                $d = dre_data($r[$c['data']] ?? '');
+                if ($d === '' || $d < $ini) continue;
+                if ($d > $fim) { $passou = true; continue; }
+                if (strtoupper((string)($r['status'] ?? '')) === 'C') continue; // cancelado
+                $v = (float)($c['valor'] !== '' ? ($r[$c['valor']] ?? 0) : 0);
+                if ($v <= 0) $v = (float)($r['valor'] ?? 0);
+                if ($v <= 0) continue;
+                $id = (string)($r['id'] ?? '');
+                if ($id === '') continue;
+                $conta = $c['conta'] !== '' ? trim((string)($r[$c['conta']] ?? '')) : '';
+                $linhas[$id] = [$id, $conta === '0' ? '' : $conta, round($v, 2), $d, (string)($c['quem'] !== '' ? ($r[$c['quem']] ?? '') : ''),
+                    mb_substr(trim((string)($c['doc'] !== '' ? ($r[$c['doc']] ?? '') : '')), 0, 120)];
+            }
+            if ($passou || count($lista) < 1000) break;
+        }
+        $lotes[$o] = $linhas;
+        $out[$o] = [count($linhas), round(array_sum(array_column($linhas, 2)), 2)];
+    }
+    $pdo = db();
+    $pdo->beginTransaction();
+    $pdo->prepare('DELETE FROM dre_lanc WHERE mes = ?')->execute([$mes]);
+    $ins = $pdo->prepare('INSERT INTO dre_lanc (mes, origem, ixc_id, conta, valor, data, quem, doc) VALUES (?,?,?,?,?,?,?,?)');
+    foreach ($lotes as $o => $linhas) foreach ($linhas as [$id, $conta, $v, $d, $q, $doc]) $ins->execute([$mes, $o, $id, $conta, $v, $d, $q, $doc]);
+    $pdo->prepare('INSERT INTO dre_meses (mes) VALUES (?) ON CONFLICT(mes) DO NOTHING')->execute([$mes]);
+    $pdo->prepare('UPDATE dre_meses SET puxado_em = ?, puxado_por = ?, n_rec = ?, tot_rec = ?, n_pag = ?, tot_pag = ? WHERE mes = ?')
+        ->execute([date('Y-m-d H:i'), $quem, $out['R'][0], $out['R'][1], $out['P'][0], $out['P'][1], $mes]);
+    $pdo->commit();
+    return $out;
+}
+
+/** Meses já puxados: mes => linha de dre_meses (mais novo primeiro) */
+function dre_meses(): array
+{
+    $r = [];
+    foreach (db()->query('SELECT * FROM dre_meses ORDER BY mes DESC') as $m) $r[$m['mes']] = $m;
+    return $r;
+}
+
+/** código => linha */
+function dre_mapa(): array
+{
+    static $m = null;
+    if ($m === null) {
+        $m = [];
+        foreach (db()->query('SELECT codigo, linha FROM dre_contas') as $r) $m[$r['codigo']] = $r['linha'];
+    }
+    return $m;
+}
+
+function dre_metas(): array
+{
+    $m = [];
+    foreach (db()->query('SELECT linha, pct FROM dre_metas') as $r) $m[$r['linha']] = (float)$r['pct'];
+    return $m;
+}
+
+/** Em que linha cai um lançamento. */
+function dre_linha_de(string $origem, string $conta): string
+{
+    $l = dre_mapa()[$conta] ?? '';
+    if ($l !== '' && isset(DRE_LINHAS[$l])) return $l;
+    return $origem === 'R' ? dre_linha_padrao_rec() : 'sem';
+}
+
+/**
+ * Valor que o lançamento soma na linha: recebido em linha de receita e pago em linha de despesa somam;
+ * o contrário (ex.: estorno pago ligado à receita) diminui a linha.
+ */
+function dre_sinal(string $origem, string $linha): int
+{
+    $rec = dre_grupo_linha($linha) === 'rec';
+    return ($origem === 'R') === $rec || $linha === 'sem' ? 1 : -1;
+}
+
+/**
+ * Números de um mês: ['tem' => bool, 'linhas' => [linha => valor], 'contas' => ["R|328" => [origem, conta, linha, valor, n]]]
+ */
+function dre_mes(string $mes): array
+{
+    static $cache = [];
+    if (isset($cache[$mes])) return $cache[$mes];
+    $tem = (bool)db()->query('SELECT 1 FROM dre_meses WHERE mes = ' . db()->quote($mes))->fetchColumn();
+    $q = db()->prepare('SELECT origem, conta, SUM(valor) AS v, COUNT(*) AS n FROM dre_lanc WHERE mes = ? GROUP BY origem, conta');
+    $q->execute([$mes]);
+    $linhas = $contas = [];
+    foreach ($q as $r) {
+        $l = dre_linha_de($r['origem'], $r['conta']);
+        $v = (float)$r['v'] * dre_sinal($r['origem'], $l);
+        $linhas[$l] = ($linhas[$l] ?? 0) + $v;
+        $contas[$r['origem'] . '|' . $r['conta']] = [$r['origem'], $r['conta'], $l, $v, (int)$r['n']];
+    }
+    return $cache[$mes] = ['tem' => $tem, 'linhas' => $linhas, 'contas' => $contas];
+}
+
+/** Totais por grupo, subtotais e indicadores de um conjunto de linhas. */
+function dre_totais(array $linhas): array
+{
+    $g = array_fill_keys(array_keys(DRE_GRUPOS), 0.0);
+    $semV = 0.0;
+    foreach ($linhas as $l => $v) {
+        if ($l === 'sem') { $semV += $v; continue; }
+        $g[dre_grupo_linha($l)] += $v;
+    }
+    $t = ['grupos' => $g, 'sem' => $semV, 'sub' => []];
+    $acum = 0.0;
+    foreach (DRE_GRUPOS as $k => [, $sinal]) {
+        if ($k === 'out') break;
+        $acum += $sinal * $g[$k];
+        if (isset(DRE_SUBTOTAIS[$k])) $t['sub'][$k] = $acum;
+    }
+    $t['receita'] = $g['rec'];
+    $t['lucro'] = $acum - $semV; // conta sem linha também saiu do caixa: entra no lucro até ser ligada
+    $t['despesas'] = $g['ded'] + $g['cus'] + $g['adm'] + $g['com'] + $g['fin'] + $semV;
+    $t['caixa'] = $t['lucro'] - $g['out'];
+    return $t;
+}
+
+/** Meses usados pelo cenário (só os que já foram puxados). */
+function dre_meses_cenario(string $mes, string $cen): array
+{
+    $n = ['ant' => 1, 'm3' => 3, 'm6' => 6, 'm12' => 12][$cen] ?? 0;
+    $ms = [];
+    if ($cen === 'ano') $ms = [mes_soma($mes, -12)];
+    else for ($i = 1; $i <= $n; $i++) $ms[] = mes_soma($mes, -$i);
+    return array_values(array_filter($ms, fn($m) => dre_mes($m)['tem']));
+}
+
+/**
+ * Valor do cenário para uma linha ($chave = 'rec_mens') ou conta ($chave = 'P|328').
+ * null = sem dados para comparar (mês ainda não puxado / linha sem meta).
+ */
+function dre_cmp(string $chave, string $mes, string $cen): ?float
+{
+    $conta = str_contains($chave, '|');
+    if ($cen === 'meta') {
+        if ($conta) return null;
+        $pct = dre_metas()[$chave] ?? null;
+        return $pct === null ? null : dre_totais(dre_mes($mes)['linhas'])['receita'] * $pct / 100;
+    }
+    $ms = dre_meses_cenario($mes, $cen);
+    if (!$ms) return null;
+    $s = 0.0;
+    foreach ($ms as $m) {
+        $d = dre_mes($m);
+        $s += $conta ? ($d['contas'][$chave][3] ?? 0) : ($d['linhas'][$chave] ?? 0);
+    }
+    return $s / count($ms);
+}
+
+/** Totais (receita, lucro...) do cenário, para os cartões de cima. */
+function dre_cmp_totais(string $mes, string $cen): ?array
+{
+    if ($cen === 'meta') {
+        $metas = dre_metas();
+        if (!$metas) return null;
+        $l = dre_mes($mes)['linhas']; // linha sem meta fica com o valor do próprio mês
+        $rec = dre_totais($l)['receita'];
+        foreach ($metas as $k => $p) if (dre_grupo_linha($k) !== 'rec') $l[$k] = $rec * $p / 100;
+        return dre_totais($l);
+    }
+    $ms = dre_meses_cenario($mes, $cen);
+    if (!$ms) return null;
+    $soma = [];
+    foreach ($ms as $m) foreach (dre_mes($m)['linhas'] as $k => $v) $soma[$k] = ($soma[$k] ?? 0) + $v / count($ms);
+    return dre_totais($soma);
+}
+
+/**
+ * Despesas acima do limite contra o cenário, da que mais passou em reais para a que menos passou.
+ * Por conta do IXC; no cenário "meta", por linha da DRE (a meta é da linha).
+ */
+function dre_altas(string $mes, string $cen, float $lim): array
+{
+    $d = dre_mes($mes);
+    $out = [];
+    if ($cen === 'meta') {
+        foreach ($d['linhas'] as $l => $v) {
+            if (in_array(dre_grupo_linha($l), ['rec', 'out'], true)) continue;
+            $c = dre_cmp($l, $mes, 'meta');
+            if ($c === null || $v <= 0) continue;
+            if ($c <= 0 || ($v - $c) / $c * 100 > $lim) $out[] = ['nome' => dre_nome_linha($l), 'linha' => $l, 'conta' => '', 'v' => $v, 'c' => $c];
+        }
+    } else {
+        foreach ($d['contas'] as $k => [$o, $conta, $l, $v]) {
+            if ($o !== 'P' || in_array(dre_grupo_linha($l), ['rec', 'out'], true) || $v <= 0) continue;
+            $c = dre_cmp($k, $mes, $cen);
+            if ($c === null) continue;
+            if ($c <= 0 || ($v - $c) / $c * 100 > $lim) $out[] = ['nome' => dre_nome_conta($conta), 'linha' => $l, 'conta' => $k, 'v' => $v, 'c' => $c];
+        }
+    }
+    usort($out, fn($a, $b) => ($b['v'] - $b['c']) <=> ($a['v'] - $a['c']));
+    return $out;
+}
+
+function dre_arquivo_plano(): string
+{
+    return dirname((string)config()['banco']) . '/ixc-plano-contas.json';
+}
+
+/** Plano de contas lido do IXC: código => nome. */
+function dre_plano(): array
+{
+    $f = dre_arquivo_plano();
+    $j = is_file($f) ? json_decode((string)file_get_contents($f), true) : null;
+    return is_array($j['contas'] ?? null) ? $j['contas'] : [];
+}
+
+function dre_plano_em(): string
+{
+    $f = dre_arquivo_plano();
+    $j = is_file($f) ? json_decode((string)file_get_contents($f), true) : null;
+    return (string)($j['em'] ?? '');
+}
+
+/** "328 Salários ADM" (ou "Conta 328" sem nome; "Sem conta no IXC" vazio) */
+function dre_nome_conta(string $chaveOuCodigo): string
+{
+    $cod = str_contains($chaveOuCodigo, '|') ? explode('|', $chaveOuCodigo, 2)[1] : $chaveOuCodigo;
+    if ($cod === '') return 'Sem conta contábil no IXC';
+    $n = dre_plano()[$cod] ?? '';
+    return $n !== '' ? "$cod $n" : "Conta $cod";
+}
+
+/**
+ * Lê o plano de contas do IXC (todas as contas analíticas, de receita e de despesa; sem as contas de cada cliente
+ * e fornecedor). Só leitura. Devolve quantas contas achou.
+ */
+function dre_plano_buscar(): int
+{
+    require_once __DIR__ . '/ixc.php';
+    require_once __DIR__ . '/recibos_ixc.php';
+    $pref = rixc_despesas_ixc()['tabela'] ?? '';
+    $tabs = array_values(array_unique(array_filter([$pref, rixc_campos()['tabela_contabil'] ?? '', 'planejamento_analitico', 'fn_planejamento_analitico', 'contabil_conta_analitica', 'planejamento', 'fn_planejamento', 'plano_contas'])));
+    $contas = [];
+    $tab = '';
+    foreach ($tabs as $t) {
+        try { $rs = ixc()->listar($t, 'id', '0', '>', 20000, 'asc'); } catch (Throwable) { $rs = []; }
+        foreach ($rs as $r) {
+            $nome = '';
+            foreach (['descricao', 'planejamento', 'conta', 'nome', 'titulo'] as $c) {
+                if (!empty($r[$c]) && is_string($r[$c]) && !ctype_digit($r[$c])) { $nome = trim($r[$c]); break; }
+            }
+            if ($nome === '') continue;
+            if (isset($r['tipo']) && in_array(up((string)$r['tipo']), ['A', 'P'], true)) continue; // conta de cada cliente / fornecedor
+            if (preg_match('/\((cliente|fornecedor)\)\s*$/i', $nome)) continue;
+            $contas[(string)$r['id']] = mb_substr($nome, 0, 80);
+        }
+        if ($contas) { $tab = $t; break; }
+    }
+    if (!$contas) throw new RuntimeException('Não consegui ler o plano de contas do IXC. Confira se o usuário do portal no IXC pode ver o plano de contas.');
+    ksort($contas, SORT_NATURAL);
+    file_put_contents(dre_arquivo_plano(), json_encode(['em' => date('d/m/Y H:i'), 'tabela' => $tab, 'contas' => $contas], JSON_UNESCAPED_UNICODE));
+    return count($contas);
+}
+
+/** Grava as linhas das contas: [código => linha ('' apaga)] e a linha padrão das contas a receber. Devolve quantas mudaram. */
+function dre_contas_salvar(array $linhas, string $recPadrao): int
+{
+    $n = 0;
+    $del = db()->prepare('DELETE FROM dre_contas WHERE codigo = ?');
+    $ins = db()->prepare('INSERT OR REPLACE INTO dre_contas (codigo, linha) VALUES (?, ?)');
+    $atual = dre_mapa();
+    foreach ($linhas as $cod => $l) {
+        $cod = preg_replace('/\D/', '', (string)$cod) ?? '';
+        $l = (string)$l;
+        if ($cod === '' || ($atual[$cod] ?? '') === $l) continue;
+        if ($l === '') $del->execute([$cod]);
+        elseif (isset(DRE_LINHAS[$l])) $ins->execute([$cod, $l]);
+        else continue;
+        $n++;
+    }
+    if (isset(DRE_LINHAS[$recPadrao]) && dre_grupo_linha($recPadrao) === 'rec') dre_cfg_gravar('rec_padrao', $recPadrao);
+    return $n;
+}
+
+/** Metas: [linha => "9,5"] (vazio apaga). */
+function dre_metas_salvar(array $pcts): int
+{
+    $n = 0;
+    foreach ($pcts as $l => $v) {
+        if (!isset(DRE_LINHAS[$l])) continue;
+        $v = str_replace(',', '.', preg_replace('/[^\d,.]/', '', (string)$v) ?? '');
+        if ($v === '' || !is_numeric($v)) db()->prepare('DELETE FROM dre_metas WHERE linha = ?')->execute([$l]);
+        else { db()->prepare('INSERT OR REPLACE INTO dre_metas (linha, pct) VALUES (?, ?)')->execute([$l, round((float)$v, 2)]); $n++; }
+    }
+    return $n;
+}
+
+/** Guarda os totais do relatório do IXC e (se $marcar) marca o mês como conferido. */
+function dre_conferir(string $mes, string $ixcRec, string $ixcPag, string $obs, string $quem, bool $marcar): void
+{
+    $m = dre_meses()[$mes] ?? throw new RuntimeException('Puxe o mês do IXC antes de conferir.');
+    $obs = mb_substr(trim($obs), 0, 300);
+    db()->prepare('UPDATE dre_meses SET ixc_rec = ?, ixc_pag = ?, obs = ? WHERE mes = ?')->execute([dinheiro($ixcRec), dinheiro($ixcPag), $obs, $mes]);
+    if ($marcar) db()->prepare('UPDATE dre_meses SET conferido_por = ?, conferido_em = ?, conf_rec = ?, conf_pag = ? WHERE mes = ?')
+        ->execute([$quem, date('Y-m-d H:i'), $m['tot_rec'], $m['tot_pag'], $mes]);
+}
+
+function dre_desconferir(string $mes): void
+{
+    db()->prepare("UPDATE dre_meses SET conferido_por = '', conferido_em = '' WHERE mes = ?")->execute([$mes]);
+}
+
+/** O mês conferido mudou depois (puxou de novo e os totais não são mais os mesmos)? */
+function dre_mudou_depois(array $m): bool
+{
+    return $m['conferido_em'] !== '' && (abs((float)$m['tot_rec'] - (float)$m['conf_rec']) > 0.009 || abs((float)$m['tot_pag'] - (float)$m['conf_pag']) > 0.009);
+}
+
+/** Lançamentos de uma linha (e, se vier, só de uma conta "P|328"). */
+function dre_lancamentos(string $mes, string $linha, string $chave = '', int $limite = 500): array
+{
+    $q = db()->prepare('SELECT * FROM dre_lanc WHERE mes = ? ORDER BY valor DESC');
+    $q->execute([$mes]);
+    $out = [];
+    foreach ($q as $r) {
+        if ($chave !== '' && $r['origem'] . '|' . $r['conta'] !== $chave) continue;
+        if (dre_linha_de($r['origem'], $r['conta']) !== $linha) continue;
+        $out[] = $r;
+        if (count($out) >= $limite) break;
+    }
+    return $out;
+}
+
+/** Nome do fornecedor (lista guardada pela tela Contas a pagar no IXC) ou "#id". */
+function dre_quem(string $origem, string $id): string
+{
+    static $f = null;
+    if ($id === '' || $id === '0') return '';
+    if ($origem === 'R') return 'Cliente #' . $id;
+    if ($f === null) {
+        $f = [];
+        if (function_exists('rixc_despesas_ixc')) foreach (rixc_despesas_ixc()['forns'] ?? [] as $o) $f[$o['id']] = $o['nome'];
+    }
+    return $f[$id] ?? 'Fornecedor #' . $id;
+}
+
+/** CSV do mês para abrir no Excel (separado por ; e com vírgula decimal). */
+function dre_csv(string $mes): string
+{
+    $q = db()->prepare('SELECT * FROM dre_lanc WHERE mes = ? ORDER BY origem DESC, conta, data');
+    $q->execute([$mes]);
+    $o = fopen('php://temp', 'w+');
+    fwrite($o, "\xEF\xBB\xBF");
+    fputcsv($o, ['Tipo', 'ID no IXC', 'Data do pagamento', 'Conta contábil', 'Linha da DRE', 'Cliente / fornecedor', 'Documento', 'Valor'], ';');
+    foreach ($q as $r) {
+        $l = dre_linha_de($r['origem'], $r['conta']);
+        fputcsv($o, [$r['origem'] === 'R' ? 'Recebido' : 'Pago', $r['ixc_id'], date('d/m/Y', strtotime($r['data'])), dre_nome_conta($r['conta']), dre_nome_linha($l),
+            dre_quem($r['origem'], $r['quem']), $r['doc'], number_format((float)$r['valor'], 2, ',', '')], ';');
+    }
+    rewind($o);
+    return (string)stream_get_contents($o);
+}
+
+/** Contas que já apareceram nos lançamentos puxados (com total dos últimos meses), para ligar na tela. */
+function dre_contas_usadas(): array
+{
+    $out = [];
+    foreach (db()->query("SELECT origem, conta, SUM(valor) AS v, COUNT(*) AS n, MAX(mes) AS ult FROM dre_lanc GROUP BY origem, conta ORDER BY origem DESC, v DESC") as $r) {
+        $out[] = $r;
+    }
+    return $out;
+}
+
+/** "+12,5%" */
+function dre_pct(float $v): string
+{
+    return ($v > 0 ? '+' : ($v < 0 ? '−' : '')) . number_format(abs($v), 1, ',', '.') . '%';
+}
+
+/** R$ com sinal de menos bonito */
+function dre_rs(float $v): string
+{
+    return ($v < -0.004 ? '−' : '') . rh_rs(abs($v));
+}
+
+/** Texto com os campos do IXC que a DRE está lendo (para conferir na tela). */
+function dre_campos_usados(): string
+{
+    $t = [];
+    foreach (DRE_TABELAS as $o => $tab) {
+        $c = json_decode(dre_cfg('campos_' . $o), true);
+        if (!is_array($c)) continue;
+        $t[] = "$tab (data do pagamento: {$c['data']}, valor: " . ($c['valor'] ?: 'valor') . ', conta: ' . ($c['conta'] ?: 'nenhuma') . ')';
+    }
+    return implode('; ', $t);
+}

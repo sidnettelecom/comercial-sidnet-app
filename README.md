@@ -187,3 +187,17 @@ Aba do painel com as comissões que vieram da planilha do Excel (paga uma vez s�
 Os dados dos clientes não ficam no GitHub: o admin importa o CSV em **Comissões planilha → Importar a planilha**.
 Para tirar depois: apagar `server/lib/comissoes_planilha.php` e os trechos marcados `PLANILHA-TEMP` em
 `server/public/painel/index.php`. A tabela `comissoes_planilha` pode ficar no banco sem atrapalhar.
+
+## DRE e despesas (painel)
+
+Menu **DRE e despesas**, pedido do ALEX em 2026-11-29. Conta o mês **pelo pagamento** (o que entrou e saiu do caixa) e **só lê o IXC**:
+
+- **DRE do mês**: recebimentos (`fn_areceber`) e pagamentos (`fn_apagar`) com data de pagamento no mês, somados pela conta contábil e mostrados em linhas (receita, impostos, custos da operação, administrativas, comerciais, financeiras, lucro; investimento, empréstimo e retirada dos sócios ficam "fora do lucro"). Compara com mês anterior, média de 3/6/12 meses, mesmo mês do ano passado ou meta (% da receita). Cada linha abre as contas e os lançamentos com o ID do IXC.
+- **Conferir com o IXC** (no fim da DRE): digita os totais dos relatórios do IXC e vê se bate, baixa o mês em CSV, vê as contas sem lugar na DRE e marca o mês como conferido (se puxar de novo e mudar, avisa).
+- **Despesas altas**: contas acima do limite (5/10/20/30%) contra o cenário. **E se...?**: barras para simular receita a mais e cortes.
+- **Ligar contas e metas**: em que linha entra cada conta do plano de contas do IXC, linha das contas a receber sem conta, e metas por linha.
+
+Puxa pela tela ("Puxar este mês" / "últimos 13 meses") e, depois do primeiro mês puxado, sozinho a cada 6 horas (mês atual e anterior, `bin/repassar.php`).
+Os campos do IXC são descobertos sozinhos (aparecem na conferência). Se algum estiver errado, confira com `php server/bin/ixc.php campos fn_areceber` e fixe no `config.php`:
+`'dre_campos' => ['R' => ['data' => 'pagamento_data', 'valor' => 'pagamento_valor', 'conta' => 'id_conta'], 'P' => [...]]` dentro do bloco `ixc`.
+Liberada em Configurações → Permissões ("DRE e despesas"); sem liberar, só o admin vê.
