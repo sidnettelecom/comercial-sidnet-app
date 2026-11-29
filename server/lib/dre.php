@@ -139,6 +139,13 @@ function dre_tabela(): void
         pct REAL NOT NULL               -- % da receita bruta
     );
     CREATE TABLE IF NOT EXISTS dre_cfg (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS dre_divididas (codigo TEXT PRIMARY KEY); -- contas separadas por pessoa (ex.: salário de técnico e de escritório na mesma conta)
+    CREATE TABLE IF NOT EXISTS dre_divide (
+        codigo TEXT NOT NULL,           -- conta contábil
+        quem TEXT NOT NULL,             -- ID do fornecedor (a pessoa) no IXC
+        linha TEXT NOT NULL,
+        PRIMARY KEY (codigo, quem)
+    );
     CREATE TABLE IF NOT EXISTS dre_metas_faixa (
         k TEXT PRIMARY KEY,             -- chave de DRE_METAS_REF
         min TEXT NOT NULL DEFAULT '',   -- % da receita ('' = sem)
@@ -295,6 +302,24 @@ function dre_mapa(): array
     return $m;
 }
 
+/** Contas separadas por pessoa: código => [ID do fornecedor => linha] (conta sem ninguém ligado: []) */
+function dre_divisao(): array
+{
+    static $m = null;
+    if ($m === null) {
+        $m = [];
+        foreach (db()->query('SELECT codigo FROM dre_divididas') as $r) $m[$r['codigo']] = [];
+        foreach (db()->query('SELECT codigo, quem, linha FROM dre_divide') as $r) if (isset($m[$r['codigo']])) $m[$r['codigo']][$r['quem']] = $r['linha'];
+    }
+    return $m;
+}
+
+/** Chave da conta na DRE: "P|6540"; conta separada por pessoa vira uma chave por linha ("P|6540@cus_sal"). */
+function dre_chave(string $origem, string $conta, string $linha): string
+{
+    return $origem . '|' . $conta . (isset(dre_divisao()[$conta]) ? '@' . $linha : '');
+}
+
 /** Metas por faixa: chave => [nome, linhas, min ?float, max ?float] */
 function dre_metas(): array
 {
@@ -329,8 +354,10 @@ function dre_metas_status(string $mes): array
 }
 
 /** Em que linha cai um lançamento. */
-function dre_linha_de(string $origem, string $conta): string
+function dre_linha_de(string $origem, string $conta, string $quem = ''): string
 {
+    $div = dre_divisao();
+    if (isset($div[$conta]) && ($l = $div[$conta][$quem] ?? '') !== '' && isset(DRE_LINHAS[$l])) return $l;
     $l = dre_mapa()[$conta] ?? '';
     if ($l !== '' && isset(DRE_LINHAS[$l])) return $l;
     return $origem === 'R' ? dre_linha_padrao_rec() : 'sem';
@@ -354,14 +381,17 @@ function dre_mes(string $mes): array
     static $cache = [];
     if (isset($cache[$mes])) return $cache[$mes];
     $tem = (bool)db()->query('SELECT 1 FROM dre_meses WHERE mes = ' . db()->quote($mes))->fetchColumn();
-    $q = db()->prepare('SELECT origem, conta, SUM(valor) AS v, COUNT(*) AS n FROM dre_lanc WHERE mes = ? GROUP BY origem, conta');
+    $q = db()->prepare('SELECT origem, conta, quem, SUM(valor) AS v, COUNT(*) AS n FROM dre_lanc WHERE mes = ? GROUP BY origem, conta, quem');
     $q->execute([$mes]);
     $linhas = $contas = [];
     foreach ($q as $r) {
-        $l = dre_linha_de($r['origem'], $r['conta']);
+        $l = dre_linha_de($r['origem'], $r['conta'], (string)$r['quem']);
         $v = (float)$r['v'] * dre_sinal($r['origem'], $l);
         $linhas[$l] = ($linhas[$l] ?? 0) + $v;
-        $contas[$r['origem'] . '|' . $r['conta']] = [$r['origem'], $r['conta'], $l, $v, (int)$r['n']];
+        $k = dre_chave($r['origem'], $r['conta'], $l);
+        $contas[$k] ??= [$r['origem'], $r['conta'], $l, 0.0, 0];
+        $contas[$k][3] += $v;
+        $contas[$k][4] += (int)$r['n'];
     }
     return $cache[$mes] = ['tem' => $tem, 'linhas' => $linhas, 'contas' => $contas];
 }
@@ -451,7 +481,7 @@ function dre_altas(string $mes, string $cen, float $lim): array
             if ($o !== 'P' || in_array(dre_grupo_linha($l), ['rec', 'out'], true) || $v <= 0) continue;
             $c = dre_cmp($k, $mes, $cen);
             if ($c === null) continue;
-            if ($c <= 0 || ($v - $c) / $c * 100 > $lim) $out[] = ['nome' => dre_nome_conta($conta), 'linha' => $l, 'conta' => $k, 'v' => $v, 'c' => $c];
+            if ($c <= 0 || ($v - $c) / $c * 100 > $lim) $out[] = ['nome' => dre_nome_conta($k), 'linha' => $l, 'conta' => $k, 'v' => $v, 'c' => $c];
         }
     }
     usort($out, fn($a, $b) => ($b['v'] - $b['c']) <=> ($a['v'] - $a['c']));
@@ -494,9 +524,14 @@ function dre_plano_em(): string
 function dre_nome_conta(string $chaveOuCodigo): string
 {
     $cod = str_contains($chaveOuCodigo, '|') ? explode('|', $chaveOuCodigo, 2)[1] : $chaveOuCodigo;
+    $parte = '';
+    if (str_contains($cod, '@')) {
+        [$cod, $lp] = explode('@', $cod, 2);
+        $parte = ' (parte: ' . dre_nome_linha($lp) . ')';
+    }
     if ($cod === '') return 'Sem conta contábil no IXC';
     $n = dre_plano()[$cod] ?? '';
-    return $n !== '' ? "$cod $n" : "Conta $cod (sem nome)";
+    return ($n !== '' ? "$cod $n" : "Conta $cod (sem nome)") . $parte;
 }
 
 /**
@@ -645,8 +680,9 @@ function dre_lancamentos(string $mes, string $linha, string $chave = '', int $li
     $q->execute([$mes]);
     $out = [];
     foreach ($q as $r) {
-        if ($chave !== '' && $r['origem'] . '|' . $r['conta'] !== $chave) continue;
-        if (dre_linha_de($r['origem'], $r['conta']) !== $linha) continue;
+        $l = dre_linha_de($r['origem'], $r['conta'], (string)$r['quem']);
+        if ($l !== $linha) continue;
+        if ($chave !== '' && dre_chave($r['origem'], $r['conta'], $l) !== $chave) continue;
         $out[] = $r;
         if (count($out) >= $limite) break;
     }
@@ -675,7 +711,7 @@ function dre_csv(string $mes): string
     fwrite($o, "\xEF\xBB\xBF");
     fputcsv($o, ['Tipo', 'ID no IXC', 'Data do pagamento', 'Conta contábil', 'Linha da DRE', 'Cliente / fornecedor', 'Documento', 'Valor'], ';');
     foreach ($q as $r) {
-        $l = dre_linha_de($r['origem'], $r['conta']);
+        $l = dre_linha_de($r['origem'], $r['conta'], (string)$r['quem']);
         fputcsv($o, [$r['origem'] === 'R' ? 'Recebido' : 'Pago', $r['ixc_id'], date('d/m/Y', strtotime($r['data'])), dre_nome_conta($r['conta']), dre_nome_linha($l),
             dre_quem($r['origem'], $r['quem']), $r['doc'], number_format((float)$r['valor'], 2, ',', '')], ';');
     }
@@ -817,4 +853,89 @@ function dre_grupos_de(array $todos): array
         if ($nomes) $out[(string)$id] = mb_substr(implode(' > ', $nomes), 0, 120);
     }
     return $out;
+}
+
+/**
+ * Pessoas (fornecedores do IXC) que receberam numa conta, com total e a linha de cada uma:
+ * [quem => ['nome', 'v', 'n', 'linha' (ligada), 'palpite' => [linha, motivo]]], do maior para o menor.
+ */
+function dre_divisao_pessoas(string $conta): array
+{
+    $q = db()->prepare("SELECT quem, SUM(valor) AS v, COUNT(*) AS n, MAX(mes) AS ult FROM dre_lanc WHERE origem = 'P' AND conta = ? GROUP BY quem ORDER BY v DESC");
+    $q->execute([$conta]);
+    $lig = dre_divisao()[$conta] ?? [];
+    $out = [];
+    foreach ($q as $r) {
+        $quem = (string)$r['quem'];
+        $nome = dre_quem('P', $quem);
+        $out[$quem] = ['nome' => $nome, 'v' => (float)$r['v'], 'n' => (int)$r['n'], 'ult' => $r['ult'], 'linha' => $lig[$quem] ?? '', 'palpite' => dre_palpite_pessoa($nome)];
+    }
+    return $out;
+}
+
+/**
+ * Palpite de técnico ou escritório pelo que o portal já sabe da pessoa: [linha, motivo] ou ['', ''].
+ * Ordem: conta de salário escolhida nos Recibos, técnico de instalação/recolhimento, função no RH, quem agenda/vende.
+ */
+function dre_palpite_pessoa(string $nome): array
+{
+    static $ctx = null;
+    require_once __DIR__ . '/recibos.php';
+    if ($ctx === null) {
+        $ctx = ['desp' => [], 'tec' => [], 'func' => [], 'esc' => []];
+        $lista = fn(string $sql) => array_column(db()->query($sql)->fetchAll(), 'nome');
+        try {
+            require_once __DIR__ . '/recibos_ixc.php';
+            $cfgR = rixc_config();
+            foreach (rixc_desp_pessoas() as $ch => $d) {
+                $cod = (string)($cfgR['despesas'][$d]['conta'] ?? '');
+                $l = $cod !== '' ? (dre_mapa()[$cod] ?? '') : '';
+                if ($l !== '') $ctx['desp'][$ch] = [$l, 'conta de salário dele nos Recibos (' . $cod . ')'];
+            }
+        } catch (Throwable) {}
+        foreach (['inst_tecnicos' => 'técnico de instalação', 'rec_tecnicos' => 'recolhimento'] as $t => $txt) {
+            try { foreach ($lista("SELECT nome FROM $t") as $n) $ctx['tec'][recibo_chave($n)] = $txt; } catch (Throwable) {}
+        }
+        foreach (['inst_agendadores' => 'agenda instalação', 'vendedores' => 'vendedor'] as $t => $txt) {
+            try { foreach ($lista("SELECT nome FROM $t") as $n) $ctx['esc'][recibo_chave($n)] = $txt; } catch (Throwable) {}
+        }
+        try { foreach (db()->query('SELECT nome, funcao FROM rh_funcionarios') as $r) $ctx['func'][recibo_chave((string)$r['nome'])] = (string)$r['funcao']; } catch (Throwable) {}
+    }
+    $ch = recibo_chave($nome);
+    if ($ch === '' || str_starts_with($nome, 'Fornecedor #')) return ['', ''];
+    if (isset($ctx['desp'][$ch])) return $ctx['desp'][$ch];
+    if (isset($ctx['tec'][$ch])) return ['cus_sal', 'cadastrado como ' . $ctx['tec'][$ch]];
+    $f = mb_strtolower(sem_acento($ctx['func'][$ch] ?? ''));
+    if ($f !== '') {
+        if (preg_match('/tecn|instal|campo|rede|fibra|emend|ajudante|motorista|recolh|suporte externo/', $f)) return ['cus_sal', 'função no RH: ' . $ctx['func'][$ch]];
+        if (preg_match('/adm|escrit|financ|atend|recep|vend|comerc|gerent|auxiliar adm|cobranc|rh|contab|suporte/', $f)) return ['adm_sal', 'função no RH: ' . $ctx['func'][$ch]];
+    }
+    if (isset($ctx['esc'][$ch])) return ['adm_sal', 'cadastrado como ' . $ctx['esc'][$ch]];
+    return ['', ''];
+}
+
+/** Liga (ou desliga) a separação por pessoa de uma conta e grava a linha de cada pessoa. Devolve quantas pessoas ficaram ligadas. */
+function dre_divisao_salvar(string $conta, bool $ligar, array $linhas): int
+{
+    $conta = preg_replace('/\D/', '', $conta) ?? '';
+    if ($conta === '') throw new RuntimeException('Conta inválida.');
+    $pdo = db();
+    $pdo->beginTransaction();
+    $pdo->prepare('DELETE FROM dre_divide WHERE codigo = ?')->execute([$conta]);
+    if (!$ligar) {
+        $pdo->prepare('DELETE FROM dre_divididas WHERE codigo = ?')->execute([$conta]);
+        $pdo->commit();
+        return 0;
+    }
+    $pdo->prepare('INSERT OR IGNORE INTO dre_divididas (codigo) VALUES (?)')->execute([$conta]);
+    $ins = $pdo->prepare('INSERT INTO dre_divide (codigo, quem, linha) VALUES (?, ?, ?)');
+    $n = 0;
+    foreach ($linhas as $quem => $l) {
+        $l = (string)$l;
+        if ($l === '' || !isset(DRE_LINHAS[$l])) continue;
+        $ins->execute([$conta, (string)$quem, $l]);
+        $n++;
+    }
+    $pdo->commit();
+    return $n;
 }
