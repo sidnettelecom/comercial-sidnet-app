@@ -71,11 +71,12 @@ final class Ixc
     }
 
     /** Consulta: devolve a lista de registros. */
-    public function listar(string $tabela, string $campo, string $valor, string $oper = '=', int $quantos = 50, string $ordem = 'desc', int $pagina = 1): array
+    public function listar(string $tabela, string $campo, string $valor, string $oper = '=', int $quantos = 50, string $ordem = 'desc', int $pagina = 1, string $ordenarPor = 'id'): array
     {
+        if (!preg_match('/^[a-z0-9_]+$/', $campo) || !preg_match('/^[a-z0-9_]+$/', $ordenarPor)) throw new ErroCrm('Campo do IXC inválido.');
         $j = $this->chamar($tabela, [
             'qtype' => $tabela . '.' . $campo, 'query' => $valor, 'oper' => $oper,
-            'page' => (string)max(1, $pagina), 'rp' => (string)$quantos, 'sortname' => $tabela . '.id', 'sortorder' => $ordem,
+            'page' => (string)max(1, $pagina), 'rp' => (string)$quantos, 'sortname' => $tabela . '.' . $ordenarPor, 'sortorder' => $ordem,
         ], true);
         if (($j['type'] ?? '') === 'error') {
             throw new ErroCrm('IXC (' . $tabela . '): ' . self::texto($j['message'] ?? 'erro na consulta'));

@@ -22,6 +22,7 @@ require_once __DIR__ . '/../../lib/colaboradores.php';
 require_once __DIR__ . '/../../lib/recibos_ixc.php';
 require_once __DIR__ . '/../../lib/auditoria.php';
 require_once __DIR__ . '/../../lib/aluguel.php';
+require_once __DIR__ . '/../../lib/dre.php';
 dash_tabela();
 perm_tabela();
 rec_tabela();
@@ -29,6 +30,7 @@ inst_tabela();
 rh_tabela();
 serv_tabela();
 aluguel_tabela();
+dre_tabela();
 recibos_tabela();
 rh_compl_auto(date('Y-m')); // complemento fixo do mês entra sozinho
 colab_tabela();
@@ -142,6 +144,7 @@ const PERM_ACOES = [
     'serv_servico' => 'serv.lanc', 'serv_pagamento' => 'serv.pag', 'serv_excluir' => 'serv', 'serv_audit' => 'serv.audit', 'serv_audit_ok' => 'serv.audit',
     'serv_equipe_salvar' => 'serv.cad', 'serv_equipe_ativo' => 'serv.cad', 'serv_obra_salvar' => 'serv.cad', 'serv_obra_concluir' => 'serv.cad', 'serv_precos_salvar' => 'serv.cad', 'serv_cabos_salvar' => 'serv.cad',
     'aluguel_salvar' => 'aluguel.cad', 'aluguel_ipca' => 'aluguel.cad', 'aluguel_bc' => 'aluguel.cad',
+    'dre_puxar' => 'dre.cfg', 'dre_puxar13' => 'dre.cfg', 'dre_conferir_marcar' => 'dre.cfg', 'dre_plano' => 'dre.cfg', 'dre_contas_salvar' => 'dre.cfg', 'dre_metas_salvar' => 'dre.cfg', 'dre_conferir' => 'dre.cfg', 'dre_desconferir' => 'dre.cfg',
 ];
 $recForm = null; // formulário de O.S de recolhimento para mostrar de novo (erro ou "Buscar nome")
 $instForm = null; // o mesmo para a O.S de instalação
@@ -816,6 +819,48 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             registrar($quem, $id ? 'corrigiu contrato de aluguel' : 'cadastrou contrato de aluguel', "#$cidA {$cA['nome']} R$ " . brl($cA['valor']));
             $msg = ($id ? 'Contrato corrigido: ' : 'Contrato cadastrado: ') . $cA['nome'] . '.';
             $_GET['c'] = $cidA;
+        } elseif ($a === 'dre_puxar' || $a === 'dre_puxar13') {
+            $mesP = (string)($_POST['mes'] ?? '');
+            if (!dre_mes_ok($mesP)) throw new RuntimeException('Escolha o mês.');
+            $qtosP = $a === 'dre_puxar13' ? 13 : 1;
+            $tR = $tP = $nR = $nP = 0;
+            for ($i = 0; $i < $qtosP; $i++) {
+                $rP = dre_puxar(mes_soma($mesP, -$i), $quem);
+                $nR += $rP['R'][0]; $tR += $rP['R'][1]; $nP += $rP['P'][0]; $tP += $rP['P'][1];
+            }
+            $txtP = $qtosP > 1 ? mes_nome(mes_soma($mesP, -12)) . ' a ' . mes_nome($mesP) : mes_nome($mesP);
+            registrar($quem, 'puxou a DRE do IXC', "$txtP: $nR recebimento(s) " . rh_rs($tR) . ", $nP pagamento(s) " . rh_rs($tP));
+            $msg = "Puxado do IXC ($txtP): $nR recebimento(s) somando " . rh_rs($tR) . " e $nP pagamento(s) somando " . rh_rs($tP) . '. Nada foi gravado no IXC.';
+        } elseif ($a === 'dre_plano') {
+            $nPl = dre_plano_buscar();
+            registrar($quem, 'leu o plano de contas do IXC', "$nPl conta(s)");
+            $msg = "$nPl contas lidas do plano de contas do IXC. Nada foi gravado no IXC.";
+        } elseif ($a === 'dre_contas_salvar') {
+            $lsC = (array)($_POST['l'] ?? []);
+            foreach ((array)($_POST['novo_cod'] ?? []) as $iC => $codC) {
+                $codC = preg_replace('/\D/', '', (string)$codC) ?? '';
+                if ($codC !== '') $lsC[$codC] = (string)($_POST['novo_linha'][$iC] ?? '');
+            }
+            $nC = dre_contas_salvar($lsC, (string)($_POST['rec_padrao'] ?? ''));
+            registrar($quem, 'ligou contas do IXC na DRE', "$nC conta(s) mudada(s)");
+            $msg = $nC ? "Pronto: $nC conta(s) ligada(s) ou mudada(s). A DRE de todos os meses já usa as linhas novas." : 'Nada mudou.';
+        } elseif ($a === 'dre_metas_salvar') {
+            $nM = dre_metas_salvar((array)($_POST['meta'] ?? []));
+            registrar($quem, 'salvou metas da DRE', "$nM meta(s)");
+            $msg = "Metas salvas ($nM linha(s) com meta).";
+        } elseif ($a === 'dre_conferir' || $a === 'dre_conferir_marcar' || $a === 'dre_desconferir') {
+            $mesC = (string)($_POST['mes'] ?? '');
+            if (!dre_mes_ok($mesC)) throw new RuntimeException('Mês inválido.');
+            if ($a === 'dre_desconferir') {
+                dre_desconferir($mesC);
+                registrar($quem, 'desmarcou a DRE conferida', $mesC);
+                $msg = mes_nome($mesC) . ' voltou para "não conferido".';
+            } else {
+                $marcarC = $a === 'dre_conferir_marcar';
+                dre_conferir($mesC, (string)($_POST['ixc_rec'] ?? ''), (string)($_POST['ixc_pag'] ?? ''), (string)($_POST['obs'] ?? ''), $quem, $marcarC);
+                registrar($quem, $marcarC ? 'marcou a DRE como conferida' : 'salvou totais do IXC na DRE', $mesC);
+                $msg = $marcarC ? mes_nome($mesC) . ' marcado como conferido.' : 'Totais do IXC guardados.';
+            }
         } elseif ($a === 'aluguel_ipca') {
             $cA = aluguel_contratos()[$id] ?? throw new RuntimeException('Contrato não encontrado.');
             $n = aluguel_ipca_salvar($id, (array)($_POST['ipca'] ?? []));
@@ -877,14 +922,22 @@ $AREA_PAG = ['vendas' => 'vendas.lista', 'excluir' => 'vendas.lista', 'mes' => '
     'comissoes' => 'com.lista', 'planilha' => 'com.planilha', 'gestores' => 'cfg.gest', 'config' => 'admin', 'senha' => '', 'trocar' => '',
     'recolhimentos' => 'rec.lista', 'rec_teste' => 'rec.teste', 'rec_comissao' => 'rec.com', 'instalacoes' => 'inst.lista', 'inst_comissao' => 'inst.com', 'inst_analise' => 'inst.analise', 'inst_rank' => 'inst.rank',
     'rh_lancar' => 'rh.lanc', 'rh_fecha' => 'rh.fecha', 'rh_func' => 'rh.func', 'rh_cfg' => 'admin', 'recibos' => 'recibos', 'auditoria' => 'recibos.audit',
-    'serv' => 'serv.saldo', 'serv_extrato' => 'serv.saldo', 'serv_lista' => 'serv.saldo', 'serv_lancar' => 'serv', 'serv_cad' => 'serv.cad', 'colab' => 'cfg.colab', 'rixc' => 'admin', 'aluguel' => 'aluguel.ver'];
+    'serv' => 'serv.saldo', 'serv_extrato' => 'serv.saldo', 'serv_lista' => 'serv.saldo', 'serv_lancar' => 'serv', 'serv_cad' => 'serv.cad', 'colab' => 'cfg.colab', 'rixc' => 'admin', 'aluguel' => 'aluguel.ver',
+    'dre' => 'dre.ver', 'dre_altas' => 'dre.ver', 'dre_sim' => 'dre.ver', 'dre_cfg' => 'dre.cfg'];
 if (!isset($AREA_PAG[$p])) $p = 'vendas';
 if ($logado && $p !== 'trocar' && ($_GET['p'] ?? '') === '' && !$pode('vendas.lista')) {
     // tela inicial: a primeira opção liberada, na ordem do menu
-    foreach (['dash', 'mes', 'comissoes', 'planilha', 'recolhimentos', 'rec_teste', 'rec_comissao', 'instalacoes', 'inst_analise', 'inst_rank', 'inst_comissao', 'rh_lancar', 'rh_fecha', 'rh_func', 'serv', 'serv_lancar', 'serv_cad', 'aluguel', 'recibos', 'auditoria', 'gestores', 'vendedores', 'planos', 'colab'] as $pg)
+    foreach (['dash', 'mes', 'comissoes', 'planilha', 'recolhimentos', 'rec_teste', 'rec_comissao', 'instalacoes', 'inst_analise', 'inst_rank', 'inst_comissao', 'rh_lancar', 'rh_fecha', 'rh_func', 'serv', 'serv_lancar', 'serv_cad', 'aluguel', 'dre', 'recibos', 'auditoria', 'gestores', 'vendedores', 'planos', 'colab'] as $pg)
         if ($pode($AREA_PAG[$pg])) { $p = $pg; break; }
 }
 if ($logado && $AREA_PAG[$p] !== '' && !($AREA_PAG[$p] === 'admin' ? $admin : $pode($AREA_PAG[$p]))) $p = 'sem';
+// DRE: baixar o mês em CSV (antes de qualquer HTML)
+if ($logado && $p === 'dre' && isset($_GET['csv']) && dre_mes_ok((string)($_GET['m'] ?? ''))) {
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="dre-' . $_GET['m'] . '.csv"');
+    echo dre_csv((string)$_GET['m']);
+    exit;
+}
 $NOMES = ['venda' => 'Venda', 'segundo' => '2º plano', 'upgrade' => 'Upgrade'];
 $SITUACAO = ['fila' => ['Na fila', 'q'], 'forcar' => ['Na fila', 'q'], 'tentar' => ['Tentando de novo', 'q'], 'crm' => ['No ' . $DEST, 'ok'], 'erro' => ['Erro', 'er'], 'descartada' => ['Descartada', 'mu']];
 $crmVend = [];
@@ -927,6 +980,7 @@ $ICONES = [
     'recibos' => '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
     'serv' => '<path d="M2 21h20M5 21V9l3-2v14M16 21V9l3-2v14M8 10h8M8 14h8"/>',
     'aluguel' => '<path d="M3 9l1.5-5h15L21 9M3 9v11h18V9M3 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3M10 20v-5h4v5"/>',
+    'dre' => '<path d="M4 4v16h16"/><path d="M8 15l3-4 3 2 5-6"/><path d="M15 7h4v4"/>',
     'rh' => '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.4 3.6 5.2"/>',
 ];
 $svg = fn(string $k) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $ICONES[$k] . '</svg>';
@@ -1216,6 +1270,13 @@ td.ok{color:var(--ok)}a.bt.pri{background:var(--g-btn);color:#fff;border:0}a.bt.
 .rec-form [hidden]{display:none}
 input.val{width:96px;text-align:right}
 th.c,td.c{text-align:center}
+.dre-t tr.grp td{font-weight:700}.dre-t tr.sub td:first-child{padding-left:28px}.dre-t tr.sub td{color:var(--muted)}.dre-t tr.sub td a{color:var(--ink);text-decoration:none}.dre-t tr.sub td a:hover{text-decoration:underline}
+.dre-t tr.tot td{font-weight:800;background:var(--bg)}.dre-t tr.sem-l td{color:var(--er)}.dre-t tr.sem-l a{color:var(--er)}td.r,th.r{text-align:right}
+.er-t,.kpis span.er-t{color:var(--er)}.ok-t,.kpis span.ok-t{color:var(--ok);font-weight:700}.kpi.forte span.ok-t,.kpi.forte span.er-t{color:#fff}tr.aviso td{background:color-mix(in srgb,var(--er-bg) 55%,transparent)}
+.dre-barra{display:block;height:10px;border-radius:5px;background:var(--line);overflow:hidden}.dre-barra i{display:block;height:100%;background:var(--er)}
+.dre-sim{display:grid;gap:2px}.dre-sim .sl{display:grid;grid-template-columns:minmax(160px,2fr) minmax(120px,2fr) 60px minmax(90px,1fr);gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.dre-sim .sl b{text-align:right;font-variant-numeric:tabular-nums}.dre-sim .sl small{color:var(--muted);text-align:right}
+@media (max-width:700px){.dre-sim .sl{grid-template-columns:1fr 60px}.dre-sim .sl input{grid-column:1/-1;grid-row:2}.dre-sim .sl small{display:none}}
+.dre-conf .kpis{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}.dre-conf .kpis b{font-size:22px}.dre-conf .kpis small{display:block;font-size:12.5px;color:var(--muted)}
 @media print{.lado,.noprint{display:none!important}}
 </style>
 <style>.senha-box{position:relative;display:block}.senha-box input{width:100%;box-sizing:border-box;padding-right:48px}.olho{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0!important;background:transparent!important;box-shadow:none!important;color:#475569;display:flex;align-items:center;justify-content:center;border-radius:8px;cursor:pointer;padding:0}.olho:hover{background:#eef2ff}.olho .risco{display:none}.olho[aria-pressed="true"] .risco{display:inline}</style>
@@ -1234,6 +1295,7 @@ th.c,td.c{text-align:center}
     . $grupo('rh', 'RH', [['rh_lancar', 'Lançamentos', $pode('rh.lanc')], ['rh_fecha', 'Fechamento do mês', $pode('rh.fecha')], ['rh_func', 'Funcionários', $pode('rh.func')], ['rh_cfg', 'Feriados e valores', $admin]])
     . $grupo('serv', 'Serviços em execução', [['serv', 'Saldos', $pode('serv.saldo'), ['serv', 'serv_extrato']], ['serv_lancar', 'Lançar', $pode('serv.lanc') || $pode('serv.pag')], ['serv_lista', 'Serviços lançados', $pode('serv.saldo')], ['serv_cad', 'Equipes, obras, cabos e preços', $pode('serv.cad')]])
     . ($pode('aluguel.ver') ? $aba('aluguel', 'Controle de aluguel') : '')
+    . $grupo('dre', 'DRE e despesas', [['dre', 'DRE do mês', $pode('dre.ver')], ['dre_altas', 'Despesas altas', $pode('dre.ver')], ['dre_sim', 'E se...?', $pode('dre.ver')], ['dre_cfg', 'Ligar contas e metas', $pode('dre.cfg')]])
     . $grupo('recibos', 'Recibos', [['recibos', 'Gerar recibos', (bool)array_filter(array_keys(RECIBO_ORIGENS), fn($o) => $pode('recibos.' . $o))], ['auditoria', 'Auditoria', $pode('recibos.audit')]])
     . $grupo('config', 'Configurações', [['config', 'Permissões', $admin], ['gestores', 'Gestores', $pode('cfg.gest')], ['vendedores', 'Usuários', $pode('cfg.users')], ['planos', 'Planos', $pode('cfg.planos')], ['colab', 'Colaboradores do IXC', $pode('cfg.colab')], ['rixc', 'Contas a pagar no IXC', $admin && destino() === 'ixc']]) ?></nav>
   <div class="status"><div><i></i>Servidor no ar</div><span>Último envio ao <?= $DEST ?>: <?= h($ultimo ?: 'nenhum ainda') ?></span><a href="?p=senha">Trocar minha senha</a><a href="?sair=1">Sair (<?= h($quem) ?>)</a></div>
@@ -3381,6 +3443,240 @@ th.c,td.c{text-align:center}
     <label>IPCA estimado para os anos futuros (%)<input name="c[ipca_est]" value="<?= h(str_replace('.', ',', (string)($editA['ipca_est'] ?? '4.50'))) ?>" inputmode="decimal"></label>
     <label class="larga">Observação<input name="c[obs]" value="<?= $vA('obs') ?>" maxlength="300" placeholder="ex.: dono, contato, cláusula do reajuste"></label>
     <div class="larga row"><button class="pri" name="acao" value="aluguel_salvar"><?= $editA ? 'Salvar' : 'Cadastrar contrato' ?></button><?php if ($cA): ?><a href="?p=aluguel&amp;c=<?= $cidA ?>">Cancelar</a><?php endif ?></div>
+  </form>
+  <?php endif ?>
+
+<?php elseif (in_array($p, ['dre', 'dre_altas', 'dre_sim', 'dre_cfg'], true)):
+    $mesesD = dre_meses();
+    $mesD = (string)($_GET['m'] ?? '');
+    if (!dre_mes_ok($mesD)) $mesD = (string)(array_key_first($mesesD) ?? date('Y-m'));
+    $cenD = isset(DRE_CENARIOS[$_GET['cen'] ?? '']) ? (string)$_GET['cen'] : 'm3';
+    $limD = in_array((int)($_GET['lim'] ?? 10), [5, 10, 20, 30], true) ? (int)($_GET['lim'] ?? 10) : 10;
+    $infoD = $mesesD[$mesD] ?? null;
+    $dD = dre_mes($mesD);
+    $tD = dre_totais($dD['linhas']);
+    $podeCfgD = $pode('dre.cfg');
+    $qsD = fn(array $mais = []) => h('?' . http_build_query(array_merge(['p' => 'dre', 'm' => $mesD, 'cen' => $cenD, 'lim' => $limD], $mais)));
+    $titD = ['dre' => 'DRE do mês', 'dre_altas' => 'Despesas altas', 'dre_sim' => 'E se...?', 'dre_cfg' => 'Ligar contas e metas'][$p];
+    $msD = dre_meses_cenario($mesD, $cenD);
+    $cmpTxtD = $cenD === 'meta' ? 'a meta' : ($msD ? DRE_CENARIOS[$cenD] . (in_array($cenD, ['m3', 'm6', 'm12'], true) && count($msD) < (int)substr($cenD, 1) ? ' (só ' . count($msD) . ' mês(es) puxado(s))' : '') : '');
+    /** célula da diferença: em despesa subir é ruim (vermelho); em receita e lucro, cair é ruim */
+    $difD = function (float $v, ?float $c, bool $bomSubir) use ($limD): array {
+        if ($c === null) return ['<span class="small">sem dados</span>', ''];
+        $d = $v - $c;
+        $pc = abs($c) > 0.004 ? $d / abs($c) * 100 : ($d > 0.004 ? 100.0 : 0.0);
+        $ruim = $bomSubir ? $pc < -$limD : $pc > $limD;
+        $bom = $bomSubir ? $pc > $limD : $pc < -$limD;
+        $cls = abs($d) < 0.005 ? '' : (($d > 0) === $bomSubir ? 'ok-t' : 'er-t');
+        return ['<span class="' . $cls . '">' . dre_rs($d) . ' (' . dre_pct($pc) . ')</span>', $ruim ? ($bomSubir ? '<span class="pill er">caiu</span>' : '<span class="pill er">alta</span>') : ($bom && !$bomSubir ? '<span class="pill ok">baixou</span>' : '')];
+    };
+?>
+  <div class="topo"><div><h1><?= h($titD) ?></h1><p class="small">Pelo pagamento: o que entrou e saiu do caixa no mês, puxado do IXC (contas a receber e contas a pagar). O portal só lê o IXC, não grava nada lá.</p></div></div>
+  <?php if ($p !== 'dre_cfg'): ?>
+  <form method="get" class="card row filtros noprint"><input type="hidden" name="p" value="<?= h($p) ?>">
+    <label>Mês <select name="m" data-auto><?php for ($i = 0; $i <= 24; $i++): $om = mes_soma(date('Y-m'), -$i); ?><option value="<?= $om ?>" <?= $om === $mesD ? 'selected' : '' ?>><?= h(mes_nome($om)) ?><?= isset($mesesD[$om]) ? ($mesesD[$om]['conferido_em'] !== '' ? ' ✔ conferido' : '') : ' (não puxado)' ?></option><?php endfor ?></select></label>
+    <?php if ($p !== 'dre_sim'): ?>
+    <label>Comparar com <select name="cen" data-auto><?php foreach (DRE_CENARIOS as $k => $t): ?><option value="<?= $k ?>" <?= $k === $cenD ? 'selected' : '' ?>><?= h($t) ?></option><?php endforeach ?></select></label>
+    <label>Avisar quando passar de <select name="lim" data-auto><?php foreach ([5, 10, 20, 30] as $l): ?><option value="<?= $l ?>" <?= $l === $limD ? 'selected' : '' ?>><?= $l ?>%</option><?php endforeach ?></select></label>
+    <?php endif ?>
+    <noscript><button>Ver</button></noscript>
+  </form>
+  <?php if (!$infoD): ?>
+    <div class="msg"><?= h(mes_nome($mesD)) ?> ainda não foi puxado do IXC.<?= $podeCfgD ? ' Clique em "Puxar este mês do IXC" abaixo.' : ' Peça para quem cuida da DRE puxar.' ?></div>
+  <?php elseif ($cenD === 'meta' && !dre_metas() && $p !== 'dre_sim'): ?>
+    <div class="msg">Nenhuma meta cadastrada ainda. Coloque as metas (% da receita) em <a href="?p=dre_cfg#metas">Ligar contas e metas</a>.</div>
+  <?php elseif (!$msD && $cenD !== 'meta' && $p !== 'dre_sim'): ?>
+    <div class="msg">Para comparar com "<?= h(DRE_CENARIOS[$cenD]) ?>" precisa ter puxado os meses anteriores. <?= $podeCfgD ? 'Use "Puxar os últimos 13 meses".' : '' ?></div>
+  <?php endif ?>
+  <?php if ($podeCfgD): ?>
+  <form method="post" class="row noprint"><?= csrf_campo() ?><input type="hidden" name="mes" value="<?= h($mesD) ?>">
+    <button name="acao" value="dre_puxar" class="pri"><?= $infoD ? 'Puxar de novo do IXC' : 'Puxar este mês do IXC' ?></button>
+    <button name="acao" value="dre_puxar13">Puxar os últimos 13 meses</button>
+    <span class="small"><?= $infoD ? 'Puxado em ' . h(date('d/m/Y H:i', strtotime($infoD['puxado_em']))) . ($infoD['puxado_por'] !== '' ? ' por ' . h($infoD['puxado_por']) : '') . '. ' : '' ?>O mês atual e o anterior também são puxados sozinhos a cada 6 horas.</span>
+  </form>
+  <?php endif ?>
+  <?php endif ?>
+
+  <?php if ($p === 'dre' && $infoD):
+      $cTD = dre_cmp_totais($mesD, $cenD);
+      $altasD = $msD || $cenD === 'meta' ? dre_altas($mesD, $cenD, $limD) : [];
+      $kD = function (string $rot, float $v, ?float $c, bool $bomSubir, string $cls = '') use ($difD, $cmpTxtD): string {
+          return '<div class="kpi ' . $cls . '"><span>' . h($rot) . '</span><b>' . dre_rs($v) . '</b><small>' . ($c === null ? '&nbsp;' : $difD($v, $c, $bomSubir)[0] . ' contra ' . h($cmpTxtD)) . '</small></div>';
+      };
+  ?>
+  <div class="kpis">
+    <?= $kD('Receita bruta (recebido)', $tD['receita'], $cTD['receita'] ?? null, true) ?>
+    <?= $kD('Despesas e custos (pago)', $tD['despesas'], $cTD['despesas'] ?? null, false) ?>
+    <?= $kD('Lucro do mês', $tD['lucro'], $cTD['lucro'] ?? null, true, 'forte') ?>
+    <div class="kpi"><span>Margem de lucro</span><b><?= $tD['receita'] > 0 ? number_format($tD['lucro'] / $tD['receita'] * 100, 1, ',', '.') . '%' : '-' ?></b><small><a href="<?= $qsD(['p' => 'dre_altas']) ?>"><?= count($altasD) ?> despesa(s) acima do limite</a></small></div>
+  </div>
+  <?php if ($tD['sem'] > 0.004 && $podeCfgD): ?><div class="msg"><b><?= dre_rs($tD['sem']) ?></b> foram pagos em contas que ainda não têm lugar na DRE (estão somadas em "Sem lugar na DRE" e já descontadas do lucro). <a href="?p=dre_cfg">Ligar as contas</a>.</div><?php endif ?>
+
+  <div class="card"><h2>DRE de <?= h(mes_nome($mesD)) ?></h2>
+    <p class="small" style="margin:0 0 8px">Clique no nome de uma linha para ver as contas do IXC que entraram nela e cada lançamento.</p>
+    <div class="tw"><table class="dre-t"><thead><tr><th>Linha</th><th class="r">Este mês</th><th class="r"><?= h($cenD === 'meta' ? 'Meta' : DRE_CENARIOS[$cenD]) ?></th><th class="r">Diferença</th><th class="r">% da receita</th><th></th></tr></thead><tbody>
+    <?php
+      $recD = $tD['receita'];
+      $pctD = fn(float $v) => $recD > 0.004 ? number_format($v / $recD * 100, 1, ',', '.') . '%' : '-';
+      $linhaD = function (string $nome, float $v, ?float $c, bool $bomSubir, string $cls, string $link = '') use ($difD, $pctD): string {
+          [$dif, $selo] = $difD($v, $c, $bomSubir);
+          return '<tr class="' . $cls . '"><td>' . ($link !== '' ? '<a href="' . $link . '">' . h($nome) . '</a>' : h($nome)) . '</td><td class="n r">' . dre_rs($v) . '</td><td class="n r">' . ($c === null ? '-' : dre_rs($c)) . '</td><td class="n r">' . $dif . '</td><td class="n r">' . $pctD($v) . '</td><td>' . $selo . '</td></tr>';
+      };
+      $gruposCmp = $cTD['grupos'] ?? null;
+      foreach (DRE_GRUPOS as $g => [$gNome]) {
+          $ehRec = $g === 'rec';
+          $lsG = array_filter(array_keys(DRE_LINHAS), fn($l) => DRE_LINHAS[$l][0] === $g);
+          if ($g === 'fin' || ($g === 'out')) { /* sem lugar entra antes do lucro */ }
+          echo $linhaD($gNome, $tD['grupos'][$g], $gruposCmp[$g] ?? null, $ehRec, 'grp');
+          foreach ($lsG as $l) {
+              $v = $dD['linhas'][$l] ?? 0.0;
+              $c = dre_cmp($l, $mesD, $cenD);
+              if (abs($v) < 0.005 && ($c === null || abs($c) < 0.005)) continue;
+              echo $linhaD(dre_nome_linha($l), $v, $c, $ehRec, 'sub', $qsD(['l' => $l]) . '#det');
+          }
+          if ($g === 'fin' && ($tD['sem'] > 0.004 || ($cTD['sem'] ?? 0) > 0.004)) echo $linhaD('(−) Sem lugar na DRE (ligue a conta)', $tD['sem'], $cTD ? $cTD['sem'] : null, false, 'grp sem-l', $qsD(['l' => 'sem']) . '#det');
+          if ($g === 'fin') echo $linhaD('= Lucro líquido do mês', $tD['lucro'], $cTD['lucro'] ?? null, true, 'tot');
+          elseif (isset(DRE_SUBTOTAIS[$g])) echo $linhaD('= ' . DRE_SUBTOTAIS[$g], $tD['sub'][$g], $cTD['sub'][$g] ?? null, true, 'tot');
+      }
+      echo $linhaD('= Sobra de caixa do mês (lucro menos o que ficou fora do lucro)', $tD['caixa'], $cTD['caixa'] ?? null, true, 'tot');
+    ?>
+    </tbody></table></div>
+  </div>
+
+  <?php $lD = (string)($_GET['l'] ?? ''); if ($lD !== '' && ($lD === 'sem' || isset(DRE_LINHAS[$lD]))):
+      $cD = (string)($_GET['c'] ?? '');
+      $contasL = array_filter($dD['contas'], fn($x) => $x[2] === $lD);
+      uasort($contasL, fn($a, $b) => $b[3] <=> $a[3]);
+  ?>
+  <div class="card" id="det"><div class="row" style="justify-content:space-between"><h2 style="margin:0"><?= h(dre_nome_linha($lD)) ?>: contas do IXC</h2><a class="bt" href="<?= $qsD() ?>">Fechar</a></div>
+    <div class="tw"><table><thead><tr><th>Conta contábil no IXC</th><th>Tipo</th><th class="r">Lançamentos</th><th class="r">Este mês</th><th class="r"><?= h($cenD === 'meta' ? 'Meta' : DRE_CENARIOS[$cenD]) ?></th><th class="r">Diferença</th></tr></thead><tbody>
+    <?php foreach ($contasL as $k => [$oC, $codC, , $vC, $nC]): $cC = $cenD === 'meta' ? null : dre_cmp($k, $mesD, $cenD); ?>
+      <tr<?= $k === $cD ? ' class="sel"' : '' ?>><td><a href="<?= $qsD(['l' => $lD, 'c' => $k]) ?>#det"><?= h(dre_nome_conta($codC)) ?></a><?= $oC === 'R' && !isset(dre_mapa()[$codC]) ? ' <span class="small">(contas a receber sem conta ligada caem aqui)</span>' : '' ?></td>
+        <td><?= $oC === 'R' ? 'Recebido' : 'Pago' ?></td><td class="n r"><?= $nC ?></td><td class="n r"><?= dre_rs($vC) ?></td><td class="n r"><?= $cC === null ? '-' : dre_rs($cC) ?></td><td class="n r"><?= $difD($vC, $cC, $oC === 'R')[0] ?></td></tr>
+    <?php endforeach ?>
+    </tbody></table></div>
+    <?php $lancD = dre_lancamentos($mesD, $lD, $cD, 500); ?>
+    <h2 style="margin-top:14px"><?= $cD !== '' ? 'Lançamentos de ' . h(dre_nome_conta($cD)) : 'Lançamentos da linha' ?> <span class="small">(<?= count($lancD) >= 500 ? 'os 500 maiores; o CSV tem todos' : count($lancD) . ', do maior para o menor' ?>)</span></h2>
+    <p class="small" style="margin:0 0 6px">O "ID no IXC" é o número do título: procure por ele no IXC (Contas a receber ou Contas a pagar) para conferir.</p>
+    <div class="tw"><table><thead><tr><th>ID no IXC</th><th>Tipo</th><th>Pago em</th><th>Cliente / fornecedor</th><th>Documento</th><th>Conta</th><th class="r">Valor</th></tr></thead><tbody>
+    <?php foreach ($lancD as $r): ?><tr><td class="n"><b><?= h($r['ixc_id']) ?></b></td><td><?= $r['origem'] === 'R' ? 'Recebido' : 'Pago' ?></td><td class="n"><?= h(date('d/m/Y', strtotime($r['data']))) ?></td><td><?= h(dre_quem($r['origem'], $r['quem'])) ?></td><td class="small"><?= h($r['doc']) ?></td><td class="small"><?= h(dre_nome_conta($r['conta'])) ?></td><td class="n r"><?= rh_rs((float)$r['valor']) ?></td></tr><?php endforeach ?>
+    </tbody></table></div>
+  </div>
+  <?php endif ?>
+
+  <div class="card dre-conf" id="conferir"><h2>Conferir com o IXC <?php if ($infoD['conferido_em'] !== ''): ?><span class="pill ok">conferido por <?= h($infoD['conferido_por']) ?> em <?= h(date('d/m/Y', strtotime($infoD['conferido_em']))) ?></span><?php endif ?><?php if (dre_mudou_depois($infoD)): ?> <span class="pill er">mudou depois de conferido</span><?php endif ?></h2>
+    <ol class="small" style="margin:0 0 10px;padding-left:18px">
+      <li>No IXC, tire o relatório de <b>recebimentos</b> e o de <b>contas pagas</b> de <?= h(mes_nome($mesD)) ?>, filtrando pela <b>data de pagamento</b> de 01 a <?= h(date('t', strtotime($mesD . '-01'))) ?>.</li>
+      <li>Digite os dois totais abaixo. O portal mostra se bate com o que ele puxou.</li>
+      <li>Se não bater, baixe o <a href="<?= $qsD(['csv' => 1]) ?>">CSV do mês</a> (abre no Excel, um lançamento por linha, com o ID do IXC) e compare.</li>
+      <li>Abra as linhas da DRE que parecerem estranhas e confira alguns lançamentos pelo ID no IXC.</li>
+      <li>Batendo, clique em "Marcar mês como conferido".</li>
+    </ol>
+    <?php
+      $confD = function (string $rot, float $portal, int $n, string $ixc) {
+          $ixcV = $ixc !== '' ? (float)$ixc : null;
+          $dif = $ixcV === null ? null : $portal - $ixcV;
+          return '<div><span>' . h($rot) . '</span><b>' . rh_rs($portal) . '</b><small>' . $n . ' lançamento(s) no portal'
+              . ($dif === null ? '' : (abs($dif) < 1 ? ' · <span class="ok-t">bate com o IXC</span>' : ' · <span class="er-t">diferença de ' . dre_rs($dif) . ' para o IXC (' . rh_rs($ixcV) . ')</span>')) . '</small></div>';
+      };
+    ?>
+    <div class="kpis"><?= $confD('Recebido no mês (portal)', (float)$infoD['tot_rec'], (int)$infoD['n_rec'], $infoD['ixc_rec']) ?><?= $confD('Pago no mês (portal)', (float)$infoD['tot_pag'], (int)$infoD['n_pag'], $infoD['ixc_pag']) ?></div>
+    <?php
+      $semD = array_filter($dD['contas'], fn($x) => $x[2] === 'sem');
+      $semContaD = array_sum(array_map(fn($x) => $x[1] === '' ? $x[4] : 0, $dD['contas']));
+    ?>
+    <?php if ($semD): ?><p class="er-t" style="margin:10px 0 0"><?= count($semD) ?> conta(s) paga(s) sem lugar na DRE, somando <?= dre_rs(array_sum(array_column($semD, 3))) ?>: <?= h(implode(', ', array_map(fn($x) => dre_nome_conta($x[1]), $semD))) ?>. <?php if ($podeCfgD): ?><a href="?p=dre_cfg">Ligar</a><?php endif ?></p><?php else: ?><p class="ok-t" style="margin:10px 0 0">Todas as contas pagas no mês têm lugar na DRE.</p><?php endif ?>
+    <?php if ($semContaD): ?><p class="small" style="margin:4px 0 0"><?= $semContaD ?> lançamento(s) vieram do IXC sem conta contábil.</p><?php endif ?>
+    <?php $cmpR = dre_campos_usados(); if ($cmpR): ?><p class="small" style="margin:4px 0 0">Campos lidos do IXC: <?= h($cmpR) ?>.</p><?php endif ?>
+    <?php if ($podeCfgD): ?>
+    <form method="post" class="row noprint" style="margin-top:10px"><?= csrf_campo() ?><input type="hidden" name="mes" value="<?= h($mesD) ?>">
+      <label>Total recebido no IXC <input name="ixc_rec" value="<?= h(brl($infoD['ixc_rec'])) ?>" inputmode="decimal" class="val" placeholder="0,00"></label>
+      <label>Total pago no IXC <input name="ixc_pag" value="<?= h(brl($infoD['ixc_pag'])) ?>" inputmode="decimal" class="val" placeholder="0,00"></label>
+      <label>Observação <input name="obs" value="<?= h($infoD['obs']) ?>" maxlength="300" placeholder="ex.: diferença é a transferência do dia 10"></label>
+      <button name="acao" value="dre_conferir">Comparar</button>
+      <?php if ($infoD['conferido_em'] === '' || dre_mudou_depois($infoD)): ?><button name="acao" value="dre_conferir_marcar" class="pri">Marcar mês como conferido</button><?php else: ?><button name="acao" value="dre_desconferir">Desmarcar conferido</button><?php endif ?>
+    </form>
+    <?php elseif ($infoD['obs'] !== ''): ?><p class="small">Observação: <?= h($infoD['obs']) ?></p><?php endif ?>
+  </div>
+
+  <?php elseif ($p === 'dre_altas' && $infoD):
+      $altasD = $msD || $cenD === 'meta' ? dre_altas($mesD, $cenD, $limD) : [];
+      $mxD = $altasD ? max(array_map(fn($a) => $a['v'] - $a['c'], $altasD)) : 1;
+  ?>
+  <div class="card"><h2>Despesas de <?= h(mes_nome($mesD)) ?> mais de <?= $limD ?>% acima <?= $cenD === 'meta' ? 'da meta' : 'de "' . h(DRE_CENARIOS[$cenD]) . '"' ?></h2>
+    <p class="small" style="margin:0 0 8px"><?= $cenD === 'meta' ? 'Por linha da DRE (a meta é de cada linha).' : 'Por conta do IXC.' ?> Da que mais pesou em reais para a que menos pesou. Clique para ver os lançamentos.</p>
+    <div class="tw"><table><thead><tr><th>Despesa</th><th>Linha da DRE</th><th class="r">Este mês</th><th class="r">Comparado</th><th class="r">A mais</th><th class="r">%</th><th>Peso</th></tr></thead><tbody>
+    <?php foreach ($altasD as $a): ?><tr><td><a href="<?= $qsD(['l' => $a['linha'], 'c' => $a['conta']]) ?>#det"><?= h($a['nome']) ?></a></td><td class="small"><?= h(dre_nome_linha($a['linha'])) ?></td><td class="n r"><?= rh_rs($a['v']) ?></td><td class="n r"><?= rh_rs($a['c']) ?></td>
+      <td class="n r er-t"><?= dre_rs($a['v'] - $a['c']) ?></td><td class="n r er-t"><?= $a['c'] > 0.004 ? dre_pct(($a['v'] - $a['c']) / $a['c'] * 100) : 'nova' ?></td><td style="min-width:110px"><span class="dre-barra"><i style="width:<?= max(3, round(($a['v'] - $a['c']) / $mxD * 100)) ?>%"></i></span></td></tr>
+    <?php endforeach ?>
+    <?php if (!$altasD): ?><tr><td colspan="7">Nenhuma despesa passou do limite neste cenário.</td></tr><?php endif ?>
+    </tbody></table></div>
+    <?php if ($altasD): ?><p style="margin:10px 0 0"><b>Somando, <?= rh_rs(array_sum(array_map(fn($a) => $a['v'] - $a['c'], $altasD))) ?> a mais no mês</b> nessas despesas (<?= rh_rs(12 * array_sum(array_map(fn($a) => $a['v'] - $a['c'], $altasD))) ?> em 12 meses se continuar assim).</p><?php endif ?>
+  </div>
+
+  <?php elseif ($p === 'dre_sim' && $infoD):
+      $simD = [];
+      foreach ($dD['linhas'] as $l => $v) if ($l !== 'sem' && !in_array(dre_grupo_linha($l), ['rec', 'out', 'ded'], true) && $v > 0.004) $simD[] = [$l, dre_nome_linha($l), round($v, 2)];
+      usort($simD, fn($a, $b) => $b[2] <=> $a[2]);
+      $dedPct = $tD['receita'] > 0 ? $tD['grupos']['ded'] / $tD['receita'] : 0;
+  ?>
+  <div class="card"><h2>E se...? (base: <?= h(mes_nome($mesD)) ?>)</h2>
+    <p class="small" style="margin:0 0 8px">Mexa nas barras para ver como ficaria o lucro. Nada é salvo nem mandado ao IXC, é só para pensar. A receita a mais paga imposto na mesma proporção do mês (<?= number_format($dedPct * 100, 1, ',', '.') ?>%).</p>
+    <div class="dre-sim" id="dre-sim" data-rec="<?= round($tD['receita'], 2) ?>" data-lucro="<?= round($tD['lucro'], 2) ?>" data-ded="<?= round($dedPct, 4) ?>">
+      <label class="sl"><span>Aumentar (ou diminuir) a receita</span><input type="range" min="-20" max="30" value="0" data-tipo="rec"><b>0%</b><small><?= rh_rs($tD['receita']) ?> hoje</small></label>
+      <?php foreach ($simD as [$l, $nome, $v]): ?>
+      <label class="sl"><span>Cortar <?= h(mb_strtolower(mb_substr($nome, 0, 1)) . mb_substr($nome, 1)) ?></span><input type="range" min="0" max="50" value="0" data-tipo="corte" data-v="<?= $v ?>"><b>0%</b><small><?= rh_rs($v) ?> hoje</small></label>
+      <?php endforeach ?>
+    </div>
+    <div class="kpis" style="margin-top:12px"><div class="kpi"><span>Lucro hoje</span><b id="sim-l0"><?= dre_rs($tD['lucro']) ?></b></div><div class="kpi forte"><span>Lucro no cenário</span><b id="sim-l1"><?= dre_rs($tD['lucro']) ?></b></div><div class="kpi"><span>Diferença por mês</span><b id="sim-d1">R$ 0,00</b></div><div class="kpi"><span>Diferença em 12 meses</span><b id="sim-d12">R$ 0,00</b></div></div>
+  </div>
+  <script src="/painel/dre.js?v=1" defer></script>
+
+  <?php elseif ($p === 'dre_cfg'):
+      $usadasD = dre_contas_usadas();
+      $mapaD = dre_mapa();
+      $planoD = dre_plano();
+      $metasD = dre_metas();
+      $vistasD = [];
+      $selD = function (string $nome, string $atual, bool $vazio = true): string {
+          $o = '<select name="' . h($nome) . '">' . ($vazio ? '<option value="">' . ($nome === 'novo_linha[]' ? 'escolha a linha…' : '— sem linha —') . '</option>' : '');
+          foreach (DRE_GRUPOS as $g => [$gN]) {
+              $o .= '<optgroup label="' . h($gN) . '">';
+              foreach (DRE_LINHAS as $l => [$gl, $ln]) if ($gl === $g) $o .= '<option value="' . $l . '"' . ($l === $atual ? ' selected' : '') . '>' . h($ln) . '</option>';
+              $o .= '</optgroup>';
+          }
+          return $o . '</select>';
+      };
+  ?>
+  <form method="post" class="card"><?= csrf_campo() ?>
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Em que linha da DRE entra cada conta do IXC</h2>
+      <span class="row"><span class="small"><?= $planoD ? count($planoD) . ' contas do plano lidas em ' . h(dre_plano_em()) : 'Plano de contas ainda não lido' ?></span><button name="acao" value="dre_plano">Ler plano de contas do IXC</button></span></div>
+    <p class="small">Feito uma vez. As contas que já apareceram nos meses puxados estão aqui, da que mais movimentou para a que menos. Mudou a linha, a DRE de todos os meses muda junto (não precisa puxar de novo).</p>
+    <p><label>Contas a receber sem conta ligada entram em <select name="rec_padrao"><?php foreach (DRE_LINHAS as $l => [$g, $n]) if ($g === 'rec'): ?><option value="<?= $l ?>" <?= $l === dre_linha_padrao_rec() ? 'selected' : '' ?>><?= h($n) ?></option><?php endif ?></select></label></p>
+    <div class="tw"><table><thead><tr><th>Conta contábil no IXC</th><th>Tipo</th><th class="r">Total puxado</th><th>Linha da DRE</th></tr></thead><tbody>
+    <?php foreach ($usadasD as $u): if ($u['conta'] === '' || isset($vistasD[$u['conta']])) continue; $vistasD[$u['conta']] = 1; ?>
+      <tr<?= !isset($mapaD[$u['conta']]) && $u['origem'] === 'P' ? ' class="aviso"' : '' ?>><td><?= h(dre_nome_conta($u['conta'])) ?><?= !isset($mapaD[$u['conta']]) && $u['origem'] === 'P' ? ' <span class="pill er">sem lugar</span>' : '' ?></td><td><?= $u['origem'] === 'R' ? 'Recebido' : 'Pago' ?></td><td class="n r"><?= rh_rs((float)$u['v']) ?> <span class="small">(<?= (int)$u['n'] ?>)</span></td><td><?= $selD('l[' . $u['conta'] . ']', $mapaD[$u['conta']] ?? '') ?></td></tr>
+    <?php endforeach ?>
+    <?php foreach ($mapaD as $cod => $l): if (isset($vistasD[$cod])) continue; ?>
+      <tr><td><?= h(dre_nome_conta((string)$cod)) ?> <span class="small">(ainda sem lançamento puxado)</span></td><td>-</td><td class="n r">-</td><td><?= $selD('l[' . $cod . ']', $l) ?></td></tr>
+    <?php endforeach ?>
+    <?php if (!$usadasD && !$mapaD): ?><tr><td colspan="4">Puxe um mês na tela DRE do mês para as contas aparecerem aqui, ou digite os códigos abaixo.</td></tr><?php endif ?>
+    </tbody></table></div>
+    <h2 style="margin-top:14px">Ligar outra conta pelo código</h2>
+    <?php if ($planoD): ?><datalist id="dre-plano"><?php foreach ($planoD as $cod => $n): ?><option value="<?= h((string)$cod) ?>"><?= h($cod . ' ' . $n) ?></option><?php endforeach ?></datalist><?php endif ?>
+    <?php for ($i = 0; $i < 3; $i++): ?><div class="row" style="margin-bottom:6px"><input name="novo_cod[]" list="dre-plano" inputmode="numeric" placeholder="código (ex.: 328)" size="14"><?= $selD('novo_linha[]', '') ?></div><?php endfor ?>
+    <div class="row" style="margin-top:10px"><button class="pri" name="acao" value="dre_contas_salvar">Salvar contas</button></div>
+  </form>
+
+  <form method="post" class="card" id="metas"><?= csrf_campo() ?>
+    <h2>Metas (% da receita bruta)</h2>
+    <p class="small">Para o cenário "Meta": quanto cada despesa pode ser da receita do mês. Ex.: combustível 4% = com R$ 180.000 de receita, até R$ 7.200. Deixe vazio o que não tem meta.</p>
+    <div class="tw"><table style="min-width:520px"><thead><tr><th>Linha da DRE</th><th class="r">Meta</th></tr></thead><tbody>
+    <?php foreach (DRE_LINHAS as $l => [$g, $n]): if (in_array($g, ['rec', 'out'], true)) continue; ?>
+      <tr><td><?= h($n) ?> <span class="small"><?= h(DRE_GRUPOS[$g][0]) ?></span></td><td class="r"><input name="meta[<?= $l ?>]" value="<?= isset($metasD[$l]) ? h(str_replace('.', ',', (string)$metasD[$l])) : '' ?>" inputmode="decimal" class="val" placeholder="%"> %</td></tr>
+    <?php endforeach ?>
+    </tbody></table></div>
+    <div class="row" style="margin-top:10px"><button class="pri" name="acao" value="dre_metas_salvar">Salvar metas</button></div>
   </form>
   <?php endif ?>
 

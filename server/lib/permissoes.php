@@ -37,6 +37,10 @@ const PERM_ARVORE = [
         'aluguel.ver' => ['Ver o aluguel (quanto falta, ano a ano)', []],
         'aluguel.cad' => ['Cadastrar contrato e IPCA', []],
     ]],
+    'dre' => ['DRE e despesas', [
+        'dre.ver' => ['Ver a DRE, as despesas altas e o "E se...?" (mostra todo o dinheiro da empresa)', []],
+        'dre.cfg' => ['Puxar do IXC, ligar contas, metas e marcar mês conferido', []],
+    ]],
     'recibos' => ['Recibos', [
         'recibos.vendas' => ['Comissão de vendas', []],
         'recibos.rec' => ['Recolhimento', []],

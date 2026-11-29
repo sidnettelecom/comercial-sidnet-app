@@ -46,3 +46,21 @@ if (destino() === 'ixc' && (!is_file($marca) || time() - (int)filemtime($marca) 
         echo date('Y-m-d H:i:s') . ' análise da instalação: ' . $e->getMessage() . PHP_EOL;
     }
 }
+
+// a cada 6 horas: DRE (pedido do ALEX, 2026-11-29). Só depois que alguém puxou um mês pela tela; só leitura no IXC.
+$marca = dirname(config()['banco']) . '/dre.ultima';
+if (destino() === 'ixc' && (!is_file($marca) || time() - (int)filemtime($marca) >= 6 * 3600)) {
+    touch($marca);
+    try {
+        require_once __DIR__ . '/../lib/dre.php';
+        dre_tabela();
+        if (db()->query('SELECT 1 FROM dre_meses LIMIT 1')->fetchColumn()) {
+            foreach ([date('Y-m'), date('Y-m', strtotime('first day of last month'))] as $mD) {
+                $r = dre_puxar($mD, 'automático');
+                echo date('Y-m-d H:i:s') . " DRE $mD: {$r['R'][0]} recebimento(s), {$r['P'][0]} pagamento(s)" . PHP_EOL;
+            }
+        }
+    } catch (Throwable $e) {
+        echo date('Y-m-d H:i:s') . ' DRE: ' . $e->getMessage() . PHP_EOL;
+    }
+}
