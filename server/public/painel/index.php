@@ -144,7 +144,7 @@ const PERM_ACOES = [
     'serv_servico' => 'serv.lanc', 'serv_pagamento' => 'serv.pag', 'serv_excluir' => 'serv', 'serv_audit' => 'serv.audit', 'serv_audit_ok' => 'serv.audit',
     'serv_equipe_salvar' => 'serv.cad', 'serv_equipe_ativo' => 'serv.cad', 'serv_obra_salvar' => 'serv.cad', 'serv_obra_concluir' => 'serv.cad', 'serv_precos_salvar' => 'serv.cad', 'serv_cabos_salvar' => 'serv.cad',
     'aluguel_salvar' => 'aluguel.cad', 'aluguel_ipca' => 'aluguel.cad', 'aluguel_bc' => 'aluguel.cad',
-    'dre_puxar' => 'dre.cfg', 'dre_puxar13' => 'dre.cfg', 'dre_conferir_marcar' => 'dre.cfg', 'dre_plano' => 'dre.cfg', 'dre_contas_salvar' => 'dre.cfg', 'dre_metas_salvar' => 'dre.cfg', 'dre_conferir' => 'dre.cfg', 'dre_desconferir' => 'dre.cfg',
+    'dre_puxar' => 'dre.cfg', 'dre_puxar13' => 'dre.cfg', 'dre_conferir_marcar' => 'dre.cfg', 'dre_plano' => 'dre.cfg', 'dre_contas_salvar' => 'dre.cfg', 'dre_metas_salvar' => 'dre.cfg', 'dre_conferir' => 'dre.cfg', 'dre_desconferir' => 'dre.cfg', 'dre_divisao_salvar' => 'dre.cfg', 'dre_divisao_parar' => 'dre.cfg',
 ];
 $recForm = null; // formulário de O.S de recolhimento para mostrar de novo (erro ou "Buscar nome")
 $instForm = null; // o mesmo para a O.S de instalação
@@ -844,6 +844,11 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $nC = dre_contas_salvar($lsC, (string)($_POST['rec_padrao'] ?? ''));
             registrar($quem, 'ligou contas do IXC na DRE', "$nC conta(s) mudada(s)");
             $msg = $nC ? "Pronto: $nC conta(s) ligada(s) ou mudada(s). A DRE de todos os meses já usa as linhas novas." : 'Nada mudou.';
+        } elseif ($a === 'dre_divisao_salvar' || $a === 'dre_divisao_parar') {
+            $codV = preg_replace('/\D/', '', (string)($_POST['conta'] ?? '')) ?? '';
+            $nV = dre_divisao_salvar($codV, $a === 'dre_divisao_salvar', (array)($_POST['pl'] ?? []));
+            registrar($quem, $a === 'dre_divisao_salvar' ? 'separou conta da DRE por pessoa' : 'parou de separar conta da DRE por pessoa', "conta $codV" . ($nV ? ", $nV pessoa(s)" : ''));
+            $msg = $a === 'dre_divisao_salvar' ? "Conta $codV separada por pessoa: $nV pessoa(s) com linha escolhida. Quem ficou sem linha continua na linha da conta. A DRE de todos os meses já usa isso." : "A conta $codV voltou a entrar inteira numa linha só.";
         } elseif ($a === 'dre_metas_salvar') {
             $nM = dre_metas_salvar((array)($_POST['mmin'] ?? []), (array)($_POST['mmax'] ?? []));
             registrar($quem, 'salvou metas da DRE', "$nM meta(s)");
@@ -3565,7 +3570,7 @@ th.c,td.c{text-align:center}
   <div class="card" id="det"><div class="row" style="justify-content:space-between"><h2 style="margin:0"><?= h(dre_nome_linha($lD)) ?>: contas do IXC</h2><a class="bt" href="<?= $qsD() ?>">Fechar</a></div>
     <div class="tw"><table><thead><tr><th>Conta contábil no IXC</th><th>Tipo</th><th class="r">Lançamentos</th><th class="r">Este mês</th><th class="r"><?= h($cenD === 'meta' ? 'Meta' : DRE_CENARIOS[$cenD]) ?></th><th class="r">Diferença</th></tr></thead><tbody>
     <?php foreach ($contasL as $k => [$oC, $codC, , $vC, $nC]): $cC = $cenD === 'meta' ? null : dre_cmp($k, $mesD, $cenD); ?>
-      <tr<?= $k === $cD ? ' class="sel"' : '' ?>><td><a href="<?= $qsD(['l' => $lD, 'c' => $k]) ?>#det"><?= h(dre_nome_conta($codC)) ?></a><?= $oC === 'R' && !isset(dre_mapa()[$codC]) ? ' <span class="small">(contas a receber sem conta ligada caem aqui)</span>' : '' ?></td>
+      <tr<?= $k === $cD ? ' class="sel"' : '' ?>><td><a href="<?= $qsD(['l' => $lD, 'c' => $k]) ?>#det"><?= h(dre_nome_conta($k)) ?></a><?= $oC === 'R' && !isset(dre_mapa()[$codC]) ? ' <span class="small">(contas a receber sem conta ligada caem aqui)</span>' : '' ?></td>
         <td><?= $oC === 'R' ? 'Recebido' : 'Pago' ?></td><td class="n r"><?= $nC ?></td><td class="n r"><?= dre_rs($vC) ?></td><td class="n r"><?= $cC === null ? '-' : dre_rs($cC) ?></td><td class="n r"><?= $difD($vC, $cC, $oC === 'R')[0] ?></td></tr>
     <?php endforeach ?>
     </tbody></table></div>
@@ -3599,7 +3604,7 @@ th.c,td.c{text-align:center}
       $semD = array_filter($dD['contas'], fn($x) => $x[2] === 'sem');
       $semContaD = array_sum(array_map(fn($x) => $x[1] === '' ? $x[4] : 0, $dD['contas']));
     ?>
-    <?php if ($semD): ?><p class="er-t" style="margin:10px 0 0"><?= count($semD) ?> conta(s) paga(s) sem lugar na DRE, somando <?= dre_rs(array_sum(array_column($semD, 3))) ?>: <?= h(implode(', ', array_map(fn($x) => dre_nome_conta($x[1]), $semD))) ?>. <?php if ($podeCfgD): ?><a href="?p=dre_cfg">Ligar</a><?php endif ?></p><?php else: ?><p class="ok-t" style="margin:10px 0 0">Todas as contas pagas no mês têm lugar na DRE.</p><?php endif ?>
+    <?php if ($semD): ?><p class="er-t" style="margin:10px 0 0"><?= count($semD) ?> conta(s) paga(s) sem lugar na DRE, somando <?= dre_rs(array_sum(array_column($semD, 3))) ?>: <?= h(implode(', ', array_map(fn($x, $kS) => dre_nome_conta($kS), $semD, array_keys($semD)))) ?>. <?php if ($podeCfgD): ?><a href="?p=dre_cfg">Ligar</a><?php endif ?></p><?php else: ?><p class="ok-t" style="margin:10px 0 0">Todas as contas pagas no mês têm lugar na DRE.</p><?php endif ?>
     <?php if ($semContaD): ?><p class="small" style="margin:4px 0 0"><?= $semContaD ?> lançamento(s) vieram do IXC sem conta contábil.</p><?php endif ?>
     <?php $cmpR = dre_campos_usados(); if ($cmpR): ?><p class="small" style="margin:4px 0 0">Campos lidos do IXC: <?= h($cmpR) ?>.</p><?php endif ?>
     <?php if ($podeCfgD): ?>
@@ -3677,7 +3682,10 @@ th.c,td.c{text-align:center}
       <tr<?= $ligD === '' && $u['origem'] === 'P' ? ' class="' . ($sugD !== '' ? 'sug' : 'aviso') . '"' : '' ?>><td><?= h(dre_nome_conta($u['conta'])) ?><?= $sugD !== '' ? ' <span class="pill q">sugerido, confira</span>' : ($ligD === '' && $u['origem'] === 'P' ? ' <span class="pill er">sem lugar</span>' : '') ?>
         <?php if ($grD !== ''): ?><span class="small dre-ex">Grupo no IXC: <?= h($grD) ?></span><?php endif ?>
         <?php if ($exD = dre_exemplos($u['origem'], $u['conta'])): ?><span class="small dre-ex">Ex.: <?= h(implode('; ', $exD)) ?></span><?php endif ?>
-        <a class="small" href="<?= h('?' . http_build_query(['p' => 'dre', 'm' => $u['ult'], 'l' => dre_linha_de($u['origem'], $u['conta']), 'c' => $u['origem'] . '|' . $u['conta']])) ?>#det">ver lançamentos</a></td><td><?= $u['origem'] === 'R' ? 'Recebido' : 'Pago' ?></td><td class="n r"><?= rh_rs((float)$u['v']) ?> <span class="small">(<?= (int)$u['n'] ?>)</span></td><td><?= $selD('l[' . $u['conta'] . ']', $ligD !== '' ? $ligD : $sugD) ?></td></tr>
+        <?php $divU = isset(dre_divisao()[$u['conta']]); ?>
+        <?php if ($divU): ?><span class="small dre-ex"><span class="pill ok">separada por pessoa</span> <?= count(dre_divisao()[$u['conta']]) ?> pessoa(s) com linha própria; quem não tem linha entra na linha escolhida aqui.</span><?php endif ?>
+        <?php if (!$divU): ?><a class="small" href="<?= h('?' . http_build_query(['p' => 'dre', 'm' => $u['ult'], 'l' => dre_linha_de($u['origem'], $u['conta']), 'c' => $u['origem'] . '|' . $u['conta']])) ?>#det">ver lançamentos</a><?php endif ?>
+        <?php if ($u['origem'] === 'P'): ?> · <a class="small" href="<?= h('?' . http_build_query(['p' => 'dre_cfg', 'div' => $u['conta']])) ?>#div"><?= $divU ? 'mudar quem vai em cada linha' : 'separar por pessoa (técnico / escritório)' ?></a><?php endif ?></td><td><?= $u['origem'] === 'R' ? 'Recebido' : 'Pago' ?></td><td class="n r"><?= rh_rs((float)$u['v']) ?> <span class="small">(<?= (int)$u['n'] ?>)</span></td><td><?= $selD('l[' . $u['conta'] . ']', $ligD !== '' ? $ligD : $sugD) ?></td></tr>
     <?php endforeach ?>
     <?php foreach ($mapaD as $cod => $l): if (isset($vistasD[$cod])) continue; ?>
       <tr><td><?= h(dre_nome_conta((string)$cod)) ?> <span class="small">(ainda sem lançamento puxado)</span></td><td>-</td><td class="n r">-</td><td><?= $selD('l[' . $cod . ']', $l) ?></td></tr>
@@ -3689,6 +3697,25 @@ th.c,td.c{text-align:center}
     <?php for ($i = 0; $i < 3; $i++): ?><div class="row" style="margin-bottom:6px"><input name="novo_cod[]" list="dre-plano" inputmode="numeric" placeholder="código (ex.: 328)" size="14"><?= $selD('novo_linha[]', '') ?></div><?php endfor ?>
     <div class="row" style="margin-top:10px"><button class="pri" name="acao" value="dre_contas_salvar">Salvar contas</button><?php if ($nSugD): ?><span class="small"><?= $nSugD ?> conta(s) com linha sugerida pelo nome (em amarelo). Confira e clique em Salvar: só vale depois de salvar.</span><?php endif ?></div>
   </form>
+
+  <?php $divC = preg_replace('/\D/', '', (string)($_GET['div'] ?? '')) ?? '';
+  if ($divC !== ''): $pesV = dre_divisao_pessoas($divC); $jaV = isset(dre_divisao()[$divC]); $linhaContaV = $mapaD[$divC] ?? ''; $nPalV = 0; ?>
+  <form method="post" class="card" id="div"><?= csrf_campo() ?><input type="hidden" name="conta" value="<?= h($divC) ?>">
+    <h2>Separar <?= h(dre_nome_conta($divC)) ?> por pessoa</h2>
+    <p class="small">Quando a mesma conta do IXC junta salário de técnico e de escritório, escolha aqui a linha de cada pessoa. O IXC não muda; só a DRE passa a dividir. A linha já escolhida vem do que o portal sabe da pessoa (conta de salário dela nos Recibos, técnico cadastrado na Instalação ou Recolhimento, função no RH, quem agenda ou vende). <b>Confira e clique em Salvar.</b> Quem ficar em "linha da conta" <?= $linhaContaV !== '' ? 'entra em ' . h(dre_nome_linha($linhaContaV)) : 'fica sem lugar na DRE (a conta ainda não tem linha)' ?>.</p>
+    <?php if (!$pesV): ?><p>Nenhum pagamento puxado nesta conta ainda.</p><?php else: ?>
+    <div class="tw"><table><thead><tr><th>Quem recebeu</th><th class="r">Total puxado</th><th>De onde veio o palpite</th><th>Linha da DRE</th></tr></thead><tbody>
+    <?php foreach ($pesV as $qV => $pV): [$palL, $palM] = $pV['palpite']; $atualV = $jaV ? $pV['linha'] : $palL; if (!$jaV && $palL !== '') $nPalV++; ?>
+      <tr<?= $atualV === '' ? ' class="aviso"' : '' ?>><td><?= h($pV['nome']) ?></td><td class="n r"><?= rh_rs($pV['v']) ?> <span class="small">(<?= $pV['n'] ?>)</span></td>
+        <td class="small"><?= $palM !== '' ? h($palM) . ($palL !== '' ? ' → ' . h(dre_nome_linha($palL)) : '') : 'o portal não sabe; escolha' ?></td>
+        <td><?= str_replace('<option value="">— sem linha —</option>', '<option value="">— linha da conta —</option>', $selD('pl[' . $qV . ']', $atualV)) ?></td></tr>
+    <?php endforeach ?>
+    </tbody></table></div>
+    <?php endif ?>
+    <div class="row" style="margin-top:10px"><button class="pri" name="acao" value="dre_divisao_salvar">Salvar separação</button><?php if ($jaV): ?><button name="acao" value="dre_divisao_parar">Parar de separar (conta inteira numa linha)</button><?php endif ?>
+      <?php if (!$jaV && $pesV): ?><span class="small"><?= $nPalV ?> de <?= count($pesV) ?> pessoa(s) com palpite. Só vale depois de salvar.</span><?php endif ?></div>
+  </form>
+  <?php endif ?>
 
   <form method="post" class="card" id="metas"><?= csrf_campo() ?>
     <h2>Metas de referência (% da receita bruta)</h2>
