@@ -845,9 +845,9 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             registrar($quem, 'ligou contas do IXC na DRE', "$nC conta(s) mudada(s)");
             $msg = $nC ? "Pronto: $nC conta(s) ligada(s) ou mudada(s). A DRE de todos os meses já usa as linhas novas." : 'Nada mudou.';
         } elseif ($a === 'dre_metas_salvar') {
-            $nM = dre_metas_salvar((array)($_POST['meta'] ?? []));
+            $nM = dre_metas_salvar((array)($_POST['mmin'] ?? []), (array)($_POST['mmax'] ?? []));
             registrar($quem, 'salvou metas da DRE', "$nM meta(s)");
-            $msg = "Metas salvas ($nM linha(s) com meta).";
+            $msg = "Metas salvas ($nM com faixa).";
         } elseif ($a === 'dre_conferir' || $a === 'dre_conferir_marcar' || $a === 'dre_desconferir') {
             $mesC = (string)($_POST['mes'] ?? '');
             if (!dre_mes_ok($mesC)) throw new RuntimeException('Mês inválido.');
@@ -1273,7 +1273,7 @@ th.c,td.c{text-align:center}
 .dre-t tr.grp td{font-weight:700}.dre-t tr.sub td:first-child{padding-left:28px}.dre-t tr.sub td{color:var(--muted)}.dre-t tr.sub td a{color:var(--ink);text-decoration:none}.dre-t tr.sub td a:hover{text-decoration:underline}
 .dre-t tr.tot td{font-weight:800;background:var(--bg)}.dre-t tr.sem-l td{color:var(--er)}.dre-t tr.sem-l a{color:var(--er)}td.r,th.r{text-align:right}
 .er-t,.kpis span.er-t{color:var(--er)}.ok-t,.kpis span.ok-t{color:var(--ok);font-weight:700}.kpi.forte span.ok-t,.kpi.forte span.er-t{color:#fff}tr.aviso td{background:color-mix(in srgb,var(--er-bg) 55%,transparent)}
-.dre-ex{display:block;margin-top:2px}.dre-barra{display:block;height:10px;border-radius:5px;background:var(--line);overflow:hidden}.dre-barra i{display:block;height:100%;background:var(--er)}
+.dre-ex{display:block;margin-top:2px}tr.dre-eb td{font-weight:700;border-top:2px solid var(--line)}.dre-barra{display:block;height:10px;border-radius:5px;background:var(--line);overflow:hidden}.dre-barra i{display:block;height:100%;background:var(--er)}
 .dre-sim{display:grid;gap:2px}.dre-sim .sl{display:grid;grid-template-columns:minmax(160px,2fr) minmax(120px,2fr) 60px minmax(90px,1fr);gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.dre-sim .sl b{text-align:right;font-variant-numeric:tabular-nums}.dre-sim .sl small{color:var(--muted);text-align:right}
 @media (max-width:700px){.dre-sim .sl{grid-template-columns:1fr 60px}.dre-sim .sl input{grid-column:1/-1;grid-row:2}.dre-sim .sl small{display:none}}
 .dre-conf .kpis{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}.dre-conf .kpis b{font-size:22px}.dre-conf .kpis small{display:block;font-size:12.5px;color:var(--muted)}
@@ -3483,8 +3483,8 @@ th.c,td.c{text-align:center}
   </form>
   <?php if (!$infoD): ?>
     <div class="msg"><?= h(mes_nome($mesD)) ?> ainda não foi puxado do IXC.<?= $podeCfgD ? ' Clique em "Puxar este mês do IXC" abaixo.' : ' Peça para quem cuida da DRE puxar.' ?></div>
-  <?php elseif ($cenD === 'meta' && !dre_metas() && $p !== 'dre_sim'): ?>
-    <div class="msg">Nenhuma meta cadastrada ainda. Coloque as metas (% da receita) em <a href="?p=dre_cfg#metas">Ligar contas e metas</a>.</div>
+  <?php elseif ($cenD === 'meta' && $p === 'dre'): ?>
+    <div class="msg">As metas são por grupo de despesas e aparecem no quadro "Metas de referência" abaixo. Na DRE, só as linhas que são sozinhas numa meta mostram o máximo da faixa.</div>
   <?php elseif (!$msD && $cenD !== 'meta' && $p !== 'dre_sim'): ?>
     <div class="msg">Para comparar com "<?= h(DRE_CENARIOS[$cenD]) ?>" precisa ter puxado os meses anteriores. <?= $podeCfgD ? 'Use "Puxar os últimos 13 meses".' : '' ?></div>
   <?php endif ?>
@@ -3511,6 +3511,20 @@ th.c,td.c{text-align:center}
     <div class="kpi"><span>Margem de lucro</span><b><?= $tD['receita'] > 0 ? number_format($tD['lucro'] / $tD['receita'] * 100, 1, ',', '.') . '%' : '-' ?></b><small><a href="<?= $qsD(['p' => 'dre_altas']) ?>"><?= count($altasD) ?> despesa(s) acima do limite</a></small></div>
   </div>
   <?php if ($tD['sem'] > 0.004 && $podeCfgD): ?><div class="msg"><b><?= dre_rs($tD['sem']) ?></b> foram pagos em contas que ainda não têm lugar na DRE (estão somadas em "Sem lugar na DRE" e já descontadas do lucro). <a href="?p=dre_cfg">Ligar as contas</a>.</div><?php endif ?>
+
+  <?php $mtD = dre_metas_status($mesD); ?>
+  <div class="card" id="metas-ref"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Metas de referência (% da receita bruta)</h2><?php if ($podeCfgD): ?><a class="small" href="?p=dre_cfg#metas">mudar as metas</a><?php endif ?></div>
+    <p class="small" style="margin:4px 0 8px">Faixas de provedores saudáveis. Despesa acima da faixa fica em vermelho; o lucro operacional (EBITDA) abaixo da faixa também. Dividendos e investimentos não entram (ficam fora do lucro).</p>
+    <div class="tw"><table style="min-width:640px"><thead><tr><th>Meta</th><th class="r">Este mês</th><th class="r">% da receita</th><th class="r">Faixa</th><th class="r">Máximo em R$</th><th></th></tr></thead><tbody>
+    <?php foreach ($mtD as $k => $m): $ebD = $k === 'ebitda'; $ruimD = $ebD ? $m['st'] === 'abaixo' : $m['st'] === 'acima'; ?>
+      <tr<?= $ebD ? ' class="dre-eb"' : '' ?>><td><?= $m['linhas'] ? '<a href="' . $qsD(['l' => $m['linhas'][0]]) . '#det">' . h($m['nome']) . '</a>' : h($m['nome']) ?></td><td class="n r"><?= dre_rs($m['v']) ?></td>
+        <td class="n r <?= $ruimD ? 'er-t' : ($m['st'] === 'ok' ? 'ok-t' : '') ?>"><?= $m['pct'] === null ? '-' : number_format($m['pct'], 1, ',', '.') . '%' ?></td><td class="n r"><?= h(dre_faixa_txt($m['min'], $m['max'])) ?></td>
+        <td class="n r"><?= $ebD ? ($m['min'] !== null ? 'mínimo ' . rh_rs($m['receita'] * $m['min'] / 100) : '-') : ($m['max'] !== null ? rh_rs($m['receita'] * $m['max'] / 100) : '-') ?></td>
+        <td><?= $ruimD ? '<span class="pill er">' . ($ebD ? 'abaixo da meta' : 'acima da faixa') . '</span>' : ($m['st'] === 'ok' ? '<span class="pill ok">dentro</span>' : ($m['st'] === 'abaixo' ? '<span class="pill mu">abaixo da faixa</span>' : ($m['st'] === 'acima' ? '<span class="pill ok">acima da meta</span>' : ''))) ?></td></tr>
+    <?php endforeach ?>
+    </tbody></table></div>
+    <p class="small" style="margin:8px 0 0">Inadimplência (meta até 5%) não entra aqui: a DRE conta pelo pagamento e só vê o que foi pago.</p>
+  </div>
 
   <div class="card"><h2>DRE de <?= h(mes_nome($mesD)) ?></h2>
     <p class="small" style="margin:0 0 8px">Clique no nome de uma linha para ver as contas do IXC que entraram nela e cada lançamento.</p>
@@ -3603,8 +3617,8 @@ th.c,td.c{text-align:center}
       $altasD = $msD || $cenD === 'meta' ? dre_altas($mesD, $cenD, $limD) : [];
       $mxD = $altasD ? max(array_map(fn($a) => $a['v'] - $a['c'], $altasD)) : 1;
   ?>
-  <div class="card"><h2>Despesas de <?= h(mes_nome($mesD)) ?> mais de <?= $limD ?>% acima <?= $cenD === 'meta' ? 'da meta' : 'de "' . h(DRE_CENARIOS[$cenD]) . '"' ?></h2>
-    <p class="small" style="margin:0 0 8px"><?= $cenD === 'meta' ? 'Por linha da DRE (a meta é de cada linha).' : 'Por conta do IXC.' ?> Da que mais pesou em reais para a que menos pesou. Clique para ver os lançamentos.</p>
+  <div class="card"><h2>Despesas de <?= h(mes_nome($mesD)) ?> <?= $cenD === 'meta' ? 'acima da faixa das metas' : 'mais de ' . $limD . '% acima de "' . h(DRE_CENARIOS[$cenD]) . '"' ?></h2>
+    <p class="small" style="margin:0 0 8px"><?= $cenD === 'meta' ? 'Por meta de referência: o que passou do máximo da faixa ("Comparado" = o máximo em reais).' : 'Por conta do IXC.' ?> Da que mais pesou em reais para a que menos pesou. Clique para ver os lançamentos.</p>
     <div class="tw"><table><thead><tr><th>Despesa</th><th>Linha da DRE</th><th class="r">Este mês</th><th class="r">Comparado</th><th class="r">A mais</th><th class="r">%</th><th>Peso</th></tr></thead><tbody>
     <?php foreach ($altasD as $a): ?><tr><td><a href="<?= $qsD(['l' => $a['linha'], 'c' => $a['conta']]) ?>#det"><?= h($a['nome']) ?></a></td><td class="small"><?= h(dre_nome_linha($a['linha'])) ?></td><td class="n r"><?= rh_rs($a['v']) ?></td><td class="n r"><?= rh_rs($a['c']) ?></td>
       <td class="n r er-t"><?= dre_rs($a['v'] - $a['c']) ?></td><td class="n r er-t"><?= $a['c'] > 0.004 ? dre_pct(($a['v'] - $a['c']) / $a['c'] * 100) : 'nova' ?></td><td style="min-width:110px"><span class="dre-barra"><i style="width:<?= max(3, round(($a['v'] - $a['c']) / $mxD * 100)) ?>%"></i></span></td></tr>
@@ -3671,11 +3685,12 @@ th.c,td.c{text-align:center}
   </form>
 
   <form method="post" class="card" id="metas"><?= csrf_campo() ?>
-    <h2>Metas (% da receita bruta)</h2>
-    <p class="small">Para o cenário "Meta": quanto cada despesa pode ser da receita do mês. Ex.: combustível 4% = com R$ 180.000 de receita, até R$ 7.200. Deixe vazio o que não tem meta.</p>
-    <div class="tw"><table style="min-width:520px"><thead><tr><th>Linha da DRE</th><th class="r">Meta</th></tr></thead><tbody>
-    <?php foreach (DRE_LINHAS as $l => [$g, $n]): if (in_array($g, ['rec', 'out'], true)) continue; ?>
-      <tr><td><?= h($n) ?> <span class="small"><?= h(DRE_GRUPOS[$g][0]) ?></span></td><td class="r"><input name="meta[<?= $l ?>]" value="<?= isset($metasD[$l]) ? h(str_replace('.', ',', (string)$metasD[$l])) : '' ?>" inputmode="decimal" class="val" placeholder="%"> %</td></tr>
+    <h2>Metas de referência (% da receita bruta)</h2>
+    <p class="small">Faixa de cada grupo de despesas, em % da receita do mês. Já vêm com as faixas de provedores saudáveis; mude se quiser. Deixe os dois vazios para tirar a meta. No lucro operacional (EBITDA), ficar abaixo do mínimo é o ruim.</p>
+    <div class="tw"><table style="min-width:620px"><thead><tr><th>Meta</th><th>Linhas da DRE que entram</th><th class="r">Mínimo</th><th class="r">Máximo</th></tr></thead><tbody>
+    <?php foreach ($metasD as $k => [$nome, $linhasM, $mi, $ma]): $fmtM = fn(?float $v) => $v === null ? '' : rtrim(rtrim(number_format($v, 2, ',', ''), '0'), ','); ?>
+      <tr><td><b><?= h($nome) ?></b></td><td class="small"><?= $linhasM ? h(implode(', ', array_map('dre_nome_linha', $linhasM))) : 'Resultado operacional (receita menos impostos, custos e despesas, antes das financeiras)' ?></td>
+        <td class="r nw"><input name="mmin[<?= $k ?>]" value="<?= h($fmtM($mi)) ?>" inputmode="decimal" class="val" placeholder="%"> %</td><td class="r nw"><input name="mmax[<?= $k ?>]" value="<?= h($fmtM($ma)) ?>" inputmode="decimal" class="val" placeholder="%"> %</td></tr>
     <?php endforeach ?>
     </tbody></table></div>
     <div class="row" style="margin-top:10px"><button class="pri" name="acao" value="dre_metas_salvar">Salvar metas</button></div>
