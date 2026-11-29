@@ -246,6 +246,7 @@ function dre_puxar(string $mes, string $quem = ''): array
     $pdo->prepare('UPDATE dre_meses SET puxado_em = ?, puxado_por = ?, n_rec = ?, tot_rec = ?, n_pag = ?, tot_pag = ? WHERE mes = ?')
         ->execute([date('Y-m-d H:i'), $quem, $out['R'][0], $out['R'][1], $out['P'][0], $out['P'][1], $mes]);
     $pdo->commit();
+    try { dre_nomes_completar(); } catch (Throwable) { /* nome é só para mostrar; sem nome aparece "Conta 328" */ }
     return $out;
 }
 
@@ -439,7 +440,48 @@ function dre_nome_conta(string $chaveOuCodigo): string
     $cod = str_contains($chaveOuCodigo, '|') ? explode('|', $chaveOuCodigo, 2)[1] : $chaveOuCodigo;
     if ($cod === '') return 'Sem conta contábil no IXC';
     $n = dre_plano()[$cod] ?? '';
-    return $n !== '' ? "$cod $n" : "Conta $cod";
+    return $n !== '' ? "$cod $n" : "Conta $cod (sem nome)";
+}
+
+/**
+ * Procura no IXC, uma por uma, o nome das contas que já apareceram nos lançamentos e ainda estão sem nome
+ * (sem filtrar o tipo da conta) e guarda junto do plano. Devolve quantos nomes achou.
+ */
+function dre_nomes_completar(int $max = 300): int
+{
+    $f = dre_arquivo_plano();
+    $j = is_file($f) ? (json_decode((string)file_get_contents($f), true) ?: []) : [];
+    $contas = is_array($j['contas'] ?? null) ? $j['contas'] : [];
+    $faltam = [];
+    foreach (db()->query("SELECT DISTINCT conta FROM dre_lanc WHERE conta <> ''") as $r) if (($contas[$r['conta']] ?? '') === '') $faltam[] = (string)$r['conta'];
+    foreach (dre_mapa() as $cod => $l) if (($contas[$cod] ?? '') === '') $faltam[] = (string)$cod;
+    $faltam = array_slice(array_values(array_unique($faltam)), 0, $max);
+    if (!$faltam) return 0;
+    // 1) nomes que a tela "Contas a pagar no IXC" já leu ("328 Despesas Salários...")
+    require_once __DIR__ . '/recibos_ixc.php';
+    $rx = rixc_despesas_ixc();
+    foreach ($rx['contas'] ?? [] as $c) {
+        $nome = trim(preg_replace('/^' . preg_quote((string)$c['id'], '/') . '\s+/', '', (string)$c['nome']) ?? '');
+        if ($nome !== '' && in_array((string)$c['id'], $faltam, true)) $contas[(string)$c['id']] = $nome;
+    }
+    // 2) o resto, direto no IXC pelo código
+    require_once __DIR__ . '/ixc.php';
+    $tabs = array_values(array_unique(array_filter([$j['tabela'] ?? '', $rx['tabela'] ?? '', rixc_campos()['tabela_contabil'] ?? '', 'planejamento_analitico', 'fn_planejamento_analitico', 'contabil_conta_analitica', 'planejamento', 'fn_planejamento', 'plano_contas'])));
+    $achou = 0;
+    $tabOk = '';
+    foreach ($faltam as $cod) {
+        if (($contas[$cod] ?? '') !== '') { $achou++; continue; }
+        foreach ($tabOk !== '' ? [$tabOk] : $tabs as $t) {
+            try { $r = ixc()->um($t, 'id', $cod); } catch (Throwable) { $r = null; }
+            if (!$r) continue;
+            foreach (['descricao', 'planejamento', 'conta', 'nome', 'titulo'] as $c) {
+                if (!empty($r[$c]) && is_string($r[$c]) && !ctype_digit($r[$c])) { $contas[$cod] = mb_substr(trim($r[$c]), 0, 80); $achou++; $tabOk = $t; break 2; }
+            }
+        }
+    }
+    ksort($contas, SORT_NATURAL);
+    file_put_contents($f, json_encode(['em' => $j['em'] ?? date('d/m/Y H:i'), 'tabela' => $j['tabela'] ?? $tabOk, 'contas' => $contas], JSON_UNESCAPED_UNICODE));
+    return $achou;
 }
 
 /**
@@ -468,10 +510,12 @@ function dre_plano_buscar(): int
         }
         if ($contas) { $tab = $t; break; }
     }
-    if (!$contas) throw new RuntimeException('Não consegui ler o plano de contas do IXC. Confira se o usuário do portal no IXC pode ver o plano de contas.');
     ksort($contas, SORT_NATURAL);
     file_put_contents(dre_arquivo_plano(), json_encode(['em' => date('d/m/Y H:i'), 'tabela' => $tab, 'contas' => $contas], JSON_UNESCAPED_UNICODE));
-    return count($contas);
+    dre_nomes_completar(1000); // as contas usadas que a lista deixou de fora (ex.: tipo diferente) vêm uma por uma
+    $n = count(dre_plano());
+    if (!$n) throw new RuntimeException('Não consegui ler o plano de contas do IXC. Confira se o usuário do portal no IXC pode ver o plano de contas.');
+    return $n;
 }
 
 /** Grava as linhas das contas: [código => linha ('' apaga)] e a linha padrão das contas a receber. Devolve quantas mudaram. */
@@ -605,4 +649,19 @@ function dre_campos_usados(): string
         $t[] = "$tab (data do pagamento: {$c['data']}, valor: " . ($c['valor'] ?: 'valor') . ', conta: ' . ($c['conta'] ?: 'nenhuma') . ')';
     }
     return implode('; ', $t);
+}
+
+/** Exemplos do que caiu numa conta (os maiores lançamentos): "FORNECEDOR X · NF 123", para saber o que ela é. */
+function dre_exemplos(string $origem, string $conta, int $n = 3): array
+{
+    $q = db()->prepare('SELECT quem, doc, valor FROM dre_lanc WHERE origem = ? AND conta = ? ORDER BY mes DESC, valor DESC LIMIT 40');
+    $q->execute([$origem, $conta]);
+    $out = [];
+    foreach ($q as $r) {
+        $t = trim(dre_quem($origem, (string)$r['quem']) . ($r['doc'] !== '' ? ' · ' . mb_substr((string)$r['doc'], 0, 50) : ''));
+        if ($t === '' || isset($out[$t])) continue;
+        $out[$t] = $t . ' (' . rh_rs((float)$r['valor']) . ')';
+        if (count($out) >= $n) break;
+    }
+    return array_values($out);
 }
