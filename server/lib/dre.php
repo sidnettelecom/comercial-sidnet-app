@@ -32,7 +32,7 @@ const DRE_GRUPOS = [
     'out' => ['Fora do lucro (investimentos, empréstimos, sócios)', -1],
 ];
 /** Subtotal que aparece depois de cada grupo. */
-const DRE_SUBTOTAIS = ['ded' => 'Receita líquida', 'cus' => 'Lucro bruto (depois dos custos da operação)', 'com' => 'Resultado operacional', 'fin' => 'Lucro líquido do mês'];
+const DRE_SUBTOTAIS = ['ded' => 'Receita líquida', 'cus' => 'Lucro bruto (depois dos custos da operação)', 'com' => 'Resultado operacional (EBITDA)', 'fin' => 'Lucro líquido do mês'];
 
 /** Linhas da DRE: chave => [grupo, nome]. 'sem' = conta sem linha (aparece como aviso). */
 const DRE_LINHAS = [
@@ -50,6 +50,7 @@ const DRE_LINHAS = [
     'cus_veic' => ['cus', 'Veículos e combustível'],
     'cus_out' => ['cus', 'Outros custos da operação'],
     'adm_sal' => ['adm', 'Salários administrativos'],
+    'adm_prolab' => ['adm', 'Pró-labore dos sócios (salário fixo do sócio que trabalha)'],
     'adm_enc' => ['adm', 'Encargos e benefícios (INSS, FGTS, vale)'],
     'adm_alug' => ['adm', 'Aluguel'],
     'adm_ener' => ['adm', 'Energia, água e telefone'],
@@ -61,7 +62,7 @@ const DRE_LINHAS = [
     'fin_jur' => ['fin', 'Juros, multas e tarifas bancárias'],
     'out_inv' => ['out', 'Compra de equipamentos e obras de rede (investimento)'],
     'out_emp' => ['out', 'Parcelas de empréstimos e financiamentos'],
-    'out_soc' => ['out', 'Retirada dos sócios'],
+    'out_soc' => ['out', 'Distribuição de lucros / dividendos aos sócios'],
     'out_transf' => ['out', 'Transferências entre contas (não é despesa)'],
 ];
 
@@ -71,7 +72,7 @@ const DRE_CENARIOS = [
     'm6' => 'Média dos últimos 6 meses',
     'm12' => 'Média dos últimos 12 meses',
     'ano' => 'Mesmo mês do ano passado',
-    'meta' => 'Meta (% da receita)',
+    'meta' => 'Metas de referência (% da receita)',
 ];
 
 /** Prováveis nomes dos campos no IXC (o primeiro que existir no registro). Dá para fixar no config.php: ixc.dre_campos. */
@@ -82,6 +83,24 @@ const DRE_CAMPOS_PROVAVEIS = [
     'quem' => ['id_cliente', 'id_fornecedor'],
     'doc' => ['documento', 'nn_boleto', 'obs'],
 ];
+/**
+ * Metas de referência por faixa (% da receita bruta), pedidas pelo ALEX em 2026-11-29 (provedores saudáveis).
+ * chave => [nome, linhas da DRE somadas, mínimo %, máximo %]. 'ebitda' é o resultado operacional (quanto maior, melhor).
+ * Já entram cadastradas; o admin muda os números em "Ligar contas e metas".
+ */
+const DRE_METAS_REF = [
+    'imp' => ['Impostos', ['ded_imp'], 6, 15],
+    'link' => ['Link / trânsito IP', ['cus_link'], 8, 15],
+    'folha' => ['Folha total (salários, encargos e pró-labore)', ['cus_sal', 'adm_sal', 'adm_enc', 'adm_prolab'], 20, 30],
+    'rede' => ['Rede e manutenção (material, equipes, postes, outros custos)', ['cus_mat', 'cus_terc', 'cus_poste', 'cus_out'], 5, 10],
+    'frota' => ['Combustível e frota', ['cus_veic'], 3, 6],
+    'ener' => ['Energia, água e telefone', ['adm_ener'], 2, 4],
+    'com' => ['Comercial (comissões de venda e marketing)', ['com_com', 'com_mkt'], 3, 8],
+    'sis' => ['Sistemas e softwares', ['adm_sis'], 1, 3],
+    'adm' => ['Aluguel e administrativo (aluguel, contabilidade, outras)', ['adm_alug', 'adm_cont', 'adm_out'], 3, 6],
+    'ebitda' => ['Lucro operacional (EBITDA)', [], 30, 45],
+];
+
 const DRE_TABELAS = ['R' => 'fn_areceber', 'P' => 'fn_apagar'];
 
 function dre_tabela(): void
@@ -120,7 +139,14 @@ function dre_tabela(): void
         pct REAL NOT NULL               -- % da receita bruta
     );
     CREATE TABLE IF NOT EXISTS dre_cfg (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS dre_metas_faixa (
+        k TEXT PRIMARY KEY,             -- chave de DRE_METAS_REF
+        min TEXT NOT NULL DEFAULT '',   -- % da receita ('' = sem)
+        max TEXT NOT NULL DEFAULT ''
+    );
     SQL);
+    $ins = db()->prepare('INSERT OR IGNORE INTO dre_metas_faixa (k, min, max) VALUES (?, ?, ?)');
+    foreach (DRE_METAS_REF as $k => [, , $mi, $ma]) $ins->execute([$k, (string)$mi, (string)$ma]);
 }
 
 function dre_cfg(string $k, string $padrao = ''): string
@@ -269,11 +295,37 @@ function dre_mapa(): array
     return $m;
 }
 
+/** Metas por faixa: chave => [nome, linhas, min ?float, max ?float] */
 function dre_metas(): array
 {
-    $m = [];
-    foreach (db()->query('SELECT linha, pct FROM dre_metas') as $r) $m[$r['linha']] = (float)$r['pct'];
-    return $m;
+    $g = [];
+    foreach (db()->query('SELECT k, min, max FROM dre_metas_faixa') as $r) $g[$r['k']] = $r;
+    $out = [];
+    foreach (DRE_METAS_REF as $k => [$nome, $linhas]) {
+        $mi = $g[$k]['min'] ?? '';
+        $ma = $g[$k]['max'] ?? '';
+        $out[$k] = [$nome, $linhas, $mi === '' ? null : (float)$mi, $ma === '' ? null : (float)$ma];
+    }
+    return $out;
+}
+
+/**
+ * Situação de cada meta no mês: [chave => ['nome', 'linhas', 'v' (R$), 'pct' (% da receita), 'min', 'max', 'st']]
+ * st: ok (dentro da faixa), acima, abaixo, sem (sem faixa ou sem receita). Em despesa, acima é ruim; no EBITDA, abaixo é ruim.
+ */
+function dre_metas_status(string $mes): array
+{
+    $d = dre_mes($mes);
+    $t = dre_totais($d['linhas']);
+    $out = [];
+    foreach (dre_metas() as $k => [$nome, $linhas, $mi, $ma]) {
+        $v = $k === 'ebitda' ? $t['sub']['com'] : array_sum(array_map(fn($l) => $d['linhas'][$l] ?? 0, $linhas));
+        $pct = $t['receita'] > 0.004 ? $v / $t['receita'] * 100 : null;
+        $st = 'sem';
+        if ($pct !== null && ($mi !== null || $ma !== null)) $st = $ma !== null && $pct > $ma ? 'acima' : ($mi !== null && $pct < $mi ? 'abaixo' : 'ok');
+        $out[$k] = ['nome' => $nome, 'linhas' => $linhas, 'v' => $v, 'pct' => $pct, 'min' => $mi, 'max' => $ma, 'st' => $st, 'receita' => $t['receita']];
+    }
+    return $out;
 }
 
 /** Em que linha cai um lançamento. */
@@ -355,9 +407,10 @@ function dre_cmp(string $chave, string $mes, string $cen): ?float
 {
     $conta = str_contains($chave, '|');
     if ($cen === 'meta') {
+        // a meta é de um grupo de linhas: só dá para comparar a linha que é sozinha no grupo (vale o máximo da faixa)
         if ($conta) return null;
-        $pct = dre_metas()[$chave] ?? null;
-        return $pct === null ? null : dre_totais(dre_mes($mes)['linhas'])['receita'] * $pct / 100;
+        foreach (dre_metas() as [, $linhas, , $ma]) if ($linhas === [$chave] && $ma !== null) return dre_totais(dre_mes($mes)['linhas'])['receita'] * $ma / 100;
+        return null;
     }
     $ms = dre_meses_cenario($mes, $cen);
     if (!$ms) return null;
@@ -372,14 +425,7 @@ function dre_cmp(string $chave, string $mes, string $cen): ?float
 /** Totais (receita, lucro...) do cenário, para os cartões de cima. */
 function dre_cmp_totais(string $mes, string $cen): ?array
 {
-    if ($cen === 'meta') {
-        $metas = dre_metas();
-        if (!$metas) return null;
-        $l = dre_mes($mes)['linhas']; // linha sem meta fica com o valor do próprio mês
-        $rec = dre_totais($l)['receita'];
-        foreach ($metas as $k => $p) if (dre_grupo_linha($k) !== 'rec') $l[$k] = $rec * $p / 100;
-        return dre_totais($l);
-    }
+    if ($cen === 'meta') return null; // as metas aparecem no quadro "Metas de referência"
     $ms = dre_meses_cenario($mes, $cen);
     if (!$ms) return null;
     $soma = [];
@@ -396,11 +442,9 @@ function dre_altas(string $mes, string $cen, float $lim): array
     $d = dre_mes($mes);
     $out = [];
     if ($cen === 'meta') {
-        foreach ($d['linhas'] as $l => $v) {
-            if (in_array(dre_grupo_linha($l), ['rec', 'out'], true)) continue;
-            $c = dre_cmp($l, $mes, 'meta');
-            if ($c === null || $v <= 0) continue;
-            if ($c <= 0 || ($v - $c) / $c * 100 > $lim) $out[] = ['nome' => dre_nome_linha($l), 'linha' => $l, 'conta' => '', 'v' => $v, 'c' => $c];
+        foreach (dre_metas_status($mes) as $k => $m) {
+            if ($k === 'ebitda' || $m['st'] !== 'acima') continue;
+            $out[] = ['nome' => $m['nome'] . ' (faixa ' . dre_faixa_txt($m['min'], $m['max']) . ', está em ' . number_format($m['pct'], 1, ',', '.') . '%)', 'linha' => $m['linhas'][0], 'conta' => '', 'v' => $m['v'], 'c' => $m['receita'] * $m['max'] / 100];
         }
     } else {
         foreach ($d['contas'] as $k => [$o, $conta, $l, $v]) {
@@ -538,15 +582,21 @@ function dre_contas_salvar(array $linhas, string $recPadrao): int
     return $n;
 }
 
-/** Metas: [linha => "9,5"] (vazio apaga). */
-function dre_metas_salvar(array $pcts): int
+/** Metas por faixa: $min/$max = [chave => "6,5"] (vazio = sem). Devolve quantas ficaram com faixa. */
+function dre_metas_salvar(array $min, array $max): int
 {
-    $n = 0;
-    foreach ($pcts as $l => $v) {
-        if (!isset(DRE_LINHAS[$l])) continue;
+    $num = function (mixed $v): string {
         $v = str_replace(',', '.', preg_replace('/[^\d,.]/', '', (string)$v) ?? '');
-        if ($v === '' || !is_numeric($v)) db()->prepare('DELETE FROM dre_metas WHERE linha = ?')->execute([$l]);
-        else { db()->prepare('INSERT OR REPLACE INTO dre_metas (linha, pct) VALUES (?, ?)')->execute([$l, round((float)$v, 2)]); $n++; }
+        return $v !== '' && is_numeric($v) ? (string)round((float)$v, 2) : '';
+    };
+    $up = db()->prepare('INSERT OR REPLACE INTO dre_metas_faixa (k, min, max) VALUES (?, ?, ?)');
+    $n = 0;
+    foreach (DRE_METAS_REF as $k => $_) {
+        $mi = $num($min[$k] ?? '');
+        $ma = $num($max[$k] ?? '');
+        if ($mi !== '' && $ma !== '' && (float)$mi > (float)$ma) [$mi, $ma] = [$ma, $mi];
+        $up->execute([$k, $mi, $ma]);
+        if ($mi !== '' || $ma !== '') $n++;
     }
     return $n;
 }
@@ -664,4 +714,14 @@ function dre_exemplos(string $origem, string $conta, int $n = 3): array
         if (count($out) >= $n) break;
     }
     return array_values($out);
+}
+
+/** "6% a 15%", "até 5%", "a partir de 30%" */
+function dre_faixa_txt(?float $mi, ?float $ma): string
+{
+    $f = fn(float $v) => rtrim(rtrim(number_format($v, 2, ',', '.'), '0'), ',') . '%';
+    if ($mi !== null && $ma !== null) return $f($mi) . ' a ' . $f($ma);
+    if ($ma !== null) return 'até ' . $f($ma);
+    if ($mi !== null) return 'a partir de ' . $f($mi);
+    return 'sem meta';
 }
