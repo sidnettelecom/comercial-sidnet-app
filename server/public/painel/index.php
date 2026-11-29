@@ -1272,7 +1272,7 @@ input.val{width:96px;text-align:right}
 th.c,td.c{text-align:center}
 .dre-t tr.grp td{font-weight:700}.dre-t tr.sub td:first-child{padding-left:28px}.dre-t tr.sub td{color:var(--muted)}.dre-t tr.sub td a{color:var(--ink);text-decoration:none}.dre-t tr.sub td a:hover{text-decoration:underline}
 .dre-t tr.tot td{font-weight:800;background:var(--bg)}.dre-t tr.sem-l td{color:var(--er)}.dre-t tr.sem-l a{color:var(--er)}td.r,th.r{text-align:right}
-.er-t,.kpis span.er-t{color:var(--er)}.ok-t,.kpis span.ok-t{color:var(--ok);font-weight:700}.kpi.forte span.ok-t,.kpi.forte span.er-t{color:#fff}tr.aviso td{background:color-mix(in srgb,var(--er-bg) 55%,transparent)}
+.er-t,.kpis span.er-t{color:var(--er)}.ok-t,.kpis span.ok-t{color:var(--ok);font-weight:700}.kpi.forte span.ok-t,.kpi.forte span.er-t{color:#fff}tr.sug td{background:color-mix(in srgb,#fef3c7 55%,transparent)}tr.aviso td{background:color-mix(in srgb,var(--er-bg) 55%,transparent)}
 .dre-ex{display:block;margin-top:2px}tr.dre-eb td{font-weight:700;border-top:2px solid var(--line)}.dre-barra{display:block;height:10px;border-radius:5px;background:var(--line);overflow:hidden}.dre-barra i{display:block;height:100%;background:var(--er)}
 .dre-sim{display:grid;gap:2px}.dre-sim .sl{display:grid;grid-template-columns:minmax(160px,2fr) minmax(120px,2fr) 60px minmax(90px,1fr);gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.dre-sim .sl b{text-align:right;font-variant-numeric:tabular-nums}.dre-sim .sl small{color:var(--muted);text-align:right}
 @media (max-width:700px){.dre-sim .sl{grid-template-columns:1fr 60px}.dre-sim .sl input{grid-column:1/-1;grid-row:2}.dre-sim .sl small{display:none}}
@@ -3652,6 +3652,7 @@ th.c,td.c{text-align:center}
       $planoD = dre_plano();
       $metasD = dre_metas();
       $vistasD = [];
+      $nSugD = 0;
       $selD = function (string $nome, string $atual, bool $vazio = true): string {
           $o = '<select name="' . h($nome) . '">' . ($vazio ? '<option value="">' . ($nome === 'novo_linha[]' ? 'escolha a linha…' : '— sem linha —') . '</option>' : '');
           foreach (DRE_GRUPOS as $g => [$gN]) {
@@ -3668,10 +3669,15 @@ th.c,td.c{text-align:center}
     <p class="small">Embaixo de cada conta aparecem exemplos do que foi pago nela (fornecedor e documento) e o link "ver lançamentos", para saber o que ela é. Feito uma vez. As contas que já apareceram nos meses puxados estão aqui, da que mais movimentou para a que menos. Mudou a linha, a DRE de todos os meses muda junto (não precisa puxar de novo).</p>
     <p><label>Contas a receber sem conta ligada entram em <select name="rec_padrao"><?php foreach (DRE_LINHAS as $l => [$g, $n]) if ($g === 'rec'): ?><option value="<?= $l ?>" <?= $l === dre_linha_padrao_rec() ? 'selected' : '' ?>><?= h($n) ?></option><?php endif ?></select></label></p>
     <div class="tw"><table><thead><tr><th>Conta contábil no IXC</th><th>Tipo</th><th class="r">Total puxado</th><th>Linha da DRE</th></tr></thead><tbody>
-    <?php foreach ($usadasD as $u): if ($u['conta'] === '' || isset($vistasD[$u['conta']])) continue; $vistasD[$u['conta']] = 1; ?>
-      <tr<?= !isset($mapaD[$u['conta']]) && $u['origem'] === 'P' ? ' class="aviso"' : '' ?>><td><?= h(dre_nome_conta($u['conta'])) ?><?= !isset($mapaD[$u['conta']]) && $u['origem'] === 'P' ? ' <span class="pill er">sem lugar</span>' : '' ?>
+    <?php foreach ($usadasD as $u): if ($u['conta'] === '' || isset($vistasD[$u['conta']])) continue; $vistasD[$u['conta']] = 1;
+        $ligD = $mapaD[$u['conta']] ?? '';
+        $sugD = $ligD === '' ? dre_sugerir_linha($u['origem'], $u['conta']) : '';
+        if ($sugD !== '') $nSugD++;
+        $grD = dre_plano_grupos()[$u['conta']] ?? ''; ?>
+      <tr<?= $ligD === '' && $u['origem'] === 'P' ? ' class="' . ($sugD !== '' ? 'sug' : 'aviso') . '"' : '' ?>><td><?= h(dre_nome_conta($u['conta'])) ?><?= $sugD !== '' ? ' <span class="pill q">sugerido, confira</span>' : ($ligD === '' && $u['origem'] === 'P' ? ' <span class="pill er">sem lugar</span>' : '') ?>
+        <?php if ($grD !== ''): ?><span class="small dre-ex">Grupo no IXC: <?= h($grD) ?></span><?php endif ?>
         <?php if ($exD = dre_exemplos($u['origem'], $u['conta'])): ?><span class="small dre-ex">Ex.: <?= h(implode('; ', $exD)) ?></span><?php endif ?>
-        <a class="small" href="<?= h('?' . http_build_query(['p' => 'dre', 'm' => $u['ult'], 'l' => dre_linha_de($u['origem'], $u['conta']), 'c' => $u['origem'] . '|' . $u['conta']])) ?>#det">ver lançamentos</a></td><td><?= $u['origem'] === 'R' ? 'Recebido' : 'Pago' ?></td><td class="n r"><?= rh_rs((float)$u['v']) ?> <span class="small">(<?= (int)$u['n'] ?>)</span></td><td><?= $selD('l[' . $u['conta'] . ']', $mapaD[$u['conta']] ?? '') ?></td></tr>
+        <a class="small" href="<?= h('?' . http_build_query(['p' => 'dre', 'm' => $u['ult'], 'l' => dre_linha_de($u['origem'], $u['conta']), 'c' => $u['origem'] . '|' . $u['conta']])) ?>#det">ver lançamentos</a></td><td><?= $u['origem'] === 'R' ? 'Recebido' : 'Pago' ?></td><td class="n r"><?= rh_rs((float)$u['v']) ?> <span class="small">(<?= (int)$u['n'] ?>)</span></td><td><?= $selD('l[' . $u['conta'] . ']', $ligD !== '' ? $ligD : $sugD) ?></td></tr>
     <?php endforeach ?>
     <?php foreach ($mapaD as $cod => $l): if (isset($vistasD[$cod])) continue; ?>
       <tr><td><?= h(dre_nome_conta((string)$cod)) ?> <span class="small">(ainda sem lançamento puxado)</span></td><td>-</td><td class="n r">-</td><td><?= $selD('l[' . $cod . ']', $l) ?></td></tr>
@@ -3681,7 +3687,7 @@ th.c,td.c{text-align:center}
     <h2 style="margin-top:14px">Ligar outra conta pelo código</h2>
     <?php if ($planoD): ?><datalist id="dre-plano"><?php foreach ($planoD as $cod => $n): ?><option value="<?= h((string)$cod) ?>"><?= h($cod . ' ' . $n) ?></option><?php endforeach ?></datalist><?php endif ?>
     <?php for ($i = 0; $i < 3; $i++): ?><div class="row" style="margin-bottom:6px"><input name="novo_cod[]" list="dre-plano" inputmode="numeric" placeholder="código (ex.: 328)" size="14"><?= $selD('novo_linha[]', '') ?></div><?php endfor ?>
-    <div class="row" style="margin-top:10px"><button class="pri" name="acao" value="dre_contas_salvar">Salvar contas</button></div>
+    <div class="row" style="margin-top:10px"><button class="pri" name="acao" value="dre_contas_salvar">Salvar contas</button><?php if ($nSugD): ?><span class="small"><?= $nSugD ?> conta(s) com linha sugerida pelo nome (em amarelo). Confira e clique em Salvar: só vale depois de salvar.</span><?php endif ?></div>
   </form>
 
   <form method="post" class="card" id="metas"><?= csrf_campo() ?>
