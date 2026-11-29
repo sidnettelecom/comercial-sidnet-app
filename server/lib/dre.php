@@ -466,9 +466,21 @@ function dre_arquivo_plano(): string
 /** Plano de contas lido do IXC: código => nome. */
 function dre_plano(): array
 {
+    return dre_plano_json()['contas'] ?? [];
+}
+
+/** O arquivo do plano lido (com cache enquanto o arquivo não muda). */
+function dre_plano_json(): array
+{
+    static $cache = [-1, []];
     $f = dre_arquivo_plano();
-    $j = is_file($f) ? json_decode((string)file_get_contents($f), true) : null;
-    return is_array($j['contas'] ?? null) ? $j['contas'] : [];
+    clearstatcache(true, $f);
+    $mt = is_file($f) ? (int)filemtime($f) . ':' . (int)filesize($f) : '0';
+    if ($cache[0] !== $mt) {
+        $j = is_file($f) ? json_decode((string)file_get_contents($f), true) : null;
+        $cache = [$mt, is_array($j) ? $j : []];
+    }
+    return $cache[1];
 }
 
 function dre_plano_em(): string
@@ -524,7 +536,7 @@ function dre_nomes_completar(int $max = 300): int
         }
     }
     ksort($contas, SORT_NATURAL);
-    file_put_contents($f, json_encode(['em' => $j['em'] ?? date('d/m/Y H:i'), 'tabela' => $j['tabela'] ?? $tabOk, 'contas' => $contas], JSON_UNESCAPED_UNICODE));
+    file_put_contents($f, json_encode(['em' => $j['em'] ?? date('d/m/Y H:i'), 'tabela' => $j['tabela'] ?? $tabOk, 'contas' => $contas, 'grupos' => $j['grupos'] ?? []], JSON_UNESCAPED_UNICODE));
     return $achou;
 }
 
@@ -540,9 +552,13 @@ function dre_plano_buscar(): int
     $tabs = array_values(array_unique(array_filter([$pref, rixc_campos()['tabela_contabil'] ?? '', 'planejamento_analitico', 'fn_planejamento_analitico', 'contabil_conta_analitica', 'planejamento', 'fn_planejamento', 'plano_contas'])));
     $contas = [];
     $tab = '';
+    $todos = []; // todas as contas lidas (até as sintéticas, que são os grupos), para achar o grupo de cada uma
     foreach ($tabs as $t) {
         try { $rs = ixc()->listar($t, 'id', '0', '>', 20000, 'asc'); } catch (Throwable) { $rs = []; }
         foreach ($rs as $r) {
+            foreach (['descricao', 'planejamento', 'conta', 'nome', 'titulo'] as $c) {
+                if (!empty($r[$c]) && is_string($r[$c]) && !ctype_digit($r[$c])) { $todos[(string)$r['id']] = [trim($r[$c]), $r]; break; }
+            }
             $nome = '';
             foreach (['descricao', 'planejamento', 'conta', 'nome', 'titulo'] as $c) {
                 if (!empty($r[$c]) && is_string($r[$c]) && !ctype_digit($r[$c])) { $nome = trim($r[$c]); break; }
@@ -555,7 +571,7 @@ function dre_plano_buscar(): int
         if ($contas) { $tab = $t; break; }
     }
     ksort($contas, SORT_NATURAL);
-    file_put_contents(dre_arquivo_plano(), json_encode(['em' => date('d/m/Y H:i'), 'tabela' => $tab, 'contas' => $contas], JSON_UNESCAPED_UNICODE));
+    file_put_contents(dre_arquivo_plano(), json_encode(['em' => date('d/m/Y H:i'), 'tabela' => $tab, 'contas' => $contas, 'grupos' => dre_grupos_de($todos)], JSON_UNESCAPED_UNICODE));
     dre_nomes_completar(1000); // as contas usadas que a lista deixou de fora (ex.: tipo diferente) vêm uma por uma
     $n = count(dre_plano());
     if (!$n) throw new RuntimeException('Não consegui ler o plano de contas do IXC. Confira se o usuário do portal no IXC pode ver o plano de contas.');
@@ -724,4 +740,81 @@ function dre_faixa_txt(?float $mi, ?float $ma): string
     if ($ma !== null) return 'até ' . $f($ma);
     if ($mi !== null) return 'a partir de ' . $f($mi);
     return 'sem meta';
+}
+
+/** Palavras do nome da conta (e do grupo dela no IXC) => linha sugerida. A primeira regra que bater vale. */
+const DRE_SUGESTOES = [
+    ['P', '/dividend|distribuic\w* de lucro|lucros? distribu/', 'out_soc'],
+    ['P', '/pro.?labore/', 'adm_prolab'],
+    ['P', '/emprestim|financiament|consorcio|parcelamento bancar/', 'out_emp'],
+    ['P', '/transferencia/', 'out_transf'],
+    ['P', '/\bonus?\b|roteador|equipamento|imobilizad|\bobras?\b|investiment|\bolt\b|switch|servidor/', 'out_inv'],
+    ['P', '/\bdas\b|simples nacional|impost|icms|\biss\b|\bpis\b|cofins|irpj|csll|tribut|fust|funttel|anatel|fistel/', 'ded_imp'],
+    ['P', '/\blink|transito|banda|dedicado|operadora|backbone|\bip\b/', 'cus_link'],
+    ['P', '/combust|gasolina|diesel|etanol|veicul|frota|pneu|oficina|ipva|licenciament|mecanic|pedagio/', 'cus_veic'],
+    ['P', '/poste|compartilhament/', 'cus_poste'],
+    ['P', '/energia|eletric|\bluz\b|\bagua\b|telefon|celular/', 'adm_ener'],
+    ['P', '/fibra|\bcabos?\b|conector|material|ferrament|emenda|\bcto\b|splitter|drop/', 'cus_mat'],
+    ['P', '/terceir|empreit|servicos? de rede|prestador/', 'cus_terc'],
+    ['P', '/comiss\w*.*(instal|recolh|tecnic)/', 'cus_com'],
+    ['P', '/comiss/', 'com_com'],
+    ['P', '/marketing|publicidad|propaganda|anuncio|impulsion|brinde|patrocin/', 'com_mkt'],
+    ['P', '/(salario|ordenado|folha).*(operac|tecnic|campo)|(operac|tecnic|campo).*(salario|ordenado|folha)/', 'cus_sal'],
+    ['P', '/salario|ordenado|folha de pag/', 'adm_sal'],
+    ['P', '/\binss\b|fgts|ferias|13|decimo|\bvale\b|beneficio|plano de saude|encargo|rescis|aliment|transporte/', 'adm_enc'],
+    ['P', '/aluguel|locacao/', 'adm_alug'],
+    ['P', '/sistema|software|licenca|\bixc\b|hospedagem|dominio|nuvem|assinatura/', 'adm_sis'],
+    ['P', '/contab|juridic|advoga|honorario/', 'adm_cont'],
+    ['P', '/juro|multa|tarifa|banc|\biof\b|cartorio/', 'fin_jur'],
+    ['P', '/manutenc/', 'cus_out'],
+    ['R', '/instalac|ativac|habilitac/', 'rec_inst'],
+    ['R', '/mensalidad|plano|assinatura|comunicac|\bscm\b|internet|servico/', 'rec_mens'],
+    ['R', '/juro|multa|venda|equipamento|outras/', 'rec_out'],
+];
+
+/** Linha sugerida para uma conta pelo nome dela (e do grupo no IXC, quando houver). '' = sem palpite. */
+function dre_sugerir_linha(string $origem, string $codigo): string
+{
+    require_once __DIR__ . '/ixc.php'; // sem_acento()
+    $txt = mb_strtolower(sem_acento(dre_plano()[$codigo] ?? '') . ' ' . sem_acento(dre_plano_grupos()[$codigo] ?? ''));
+    if (trim($txt) === '') return '';
+    foreach (DRE_SUGESTOES as [$o, $re, $l]) if ($o === $origem && preg_match($re, $txt)) return $l;
+    return '';
+}
+
+/** Nome do grupo (conta-pai) de cada conta, quando o IXC devolve: código => nome do grupo. */
+function dre_plano_grupos(): array
+{
+    $g = dre_plano_json()['grupos'] ?? [];
+    return is_array($g) ? $g : [];
+}
+
+/**
+ * Grupo (conta-pai) de cada conta: procura no registro um campo que aponte para outra conta da lista
+ * (ex.: id_pai, id_superior, id_planejamento_sintetico) e monta "AVÔ > PAI". Sem campo assim, devolve [].
+ */
+function dre_grupos_de(array $todos): array
+{
+    if (!$todos) return [];
+    $pontos = [];
+    foreach ($todos as $id => [, $r]) foreach ($r as $k => $v) {
+        if ($k === 'id' || !is_scalar($v) || (string)$v === '' || (string)$v === '0' || (string)$v === (string)$id) continue;
+        if (!preg_match('/pai|superior|sintetic|grupo|nivel|planejamento|conta/i', (string)$k)) continue;
+        if (isset($todos[(string)$v])) $pontos[$k] = ($pontos[$k] ?? 0) + 1;
+    }
+    if (!$pontos) return [];
+    arsort($pontos);
+    $campo = (string)array_key_first($pontos);
+    if ($pontos[$campo] < max(3, count($todos) / 20)) return [];
+    $out = [];
+    foreach ($todos as $id => [, $r]) {
+        $nomes = [];
+        $p = (string)($r[$campo] ?? '');
+        for ($i = 0; $i < 4 && $p !== '' && isset($todos[$p]); $i++) {
+            array_unshift($nomes, $todos[$p][0]);
+            $p = (string)($todos[$p][1][$campo] ?? '');
+        }
+        if ($nomes) $out[(string)$id] = mb_substr(implode(' > ', $nomes), 0, 120);
+    }
+    return $out;
 }
