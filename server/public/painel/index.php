@@ -22,6 +22,7 @@ require_once __DIR__ . '/../../lib/colaboradores.php';
 require_once __DIR__ . '/../../lib/recibos_ixc.php';
 require_once __DIR__ . '/../../lib/auditoria.php';
 require_once __DIR__ . '/../../lib/aluguel.php';
+require_once __DIR__ . '/../../lib/credito.php';
 require_once __DIR__ . '/../../lib/dre.php';
 dash_tabela();
 perm_tabela();
@@ -30,6 +31,7 @@ inst_tabela();
 rh_tabela();
 serv_tabela();
 aluguel_tabela();
+cred_tabela();
 dre_tabela();
 recibos_tabela();
 rh_compl_auto(date('Y-m')); // complemento fixo do mês entra sozinho
@@ -144,6 +146,7 @@ const PERM_ACOES = [
     'serv_servico' => 'serv.lanc', 'serv_pagamento' => 'serv.pag', 'serv_excluir' => 'serv', 'serv_audit' => 'serv.audit', 'serv_audit_ok' => 'serv.audit',
     'serv_equipe_salvar' => 'serv.cad', 'serv_equipe_ativo' => 'serv.cad', 'serv_obra_salvar' => 'serv.cad', 'serv_obra_concluir' => 'serv.cad', 'serv_precos_salvar' => 'serv.cad', 'serv_cabos_salvar' => 'serv.cad',
     'aluguel_salvar' => 'aluguel.cad', 'aluguel_ipca' => 'aluguel.cad', 'aluguel_bc' => 'aluguel.cad',
+    'cred_salvar' => 'cred.cad', 'cred_lanc' => 'cred.lanc', 'cred_excluir' => 'cred.lanc',
     'dre_puxar' => 'dre.cfg', 'dre_puxar13' => 'dre.cfg', 'dre_conferir_marcar' => 'dre.cfg', 'dre_plano' => 'dre.cfg', 'dre_contas_salvar' => 'dre.cfg', 'dre_metas_salvar' => 'dre.cfg', 'dre_conferir' => 'dre.cfg', 'dre_desconferir' => 'dre.cfg', 'dre_divisao_salvar' => 'dre.cfg', 'dre_divisao_parar' => 'dre.cfg',
 ];
 $recForm = null; // formulário de O.S de recolhimento para mostrar de novo (erro ou "Buscar nome")
@@ -819,6 +822,27 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             registrar($quem, $id ? 'corrigiu contrato de aluguel' : 'cadastrou contrato de aluguel', "#$cidA {$cA['nome']} R$ " . brl($cA['valor']));
             $msg = ($id ? 'Contrato corrigido: ' : 'Contrato cadastrado: ') . $cA['nome'] . '.';
             $_GET['c'] = $cidA;
+        } elseif ($a === 'cred_salvar') {
+            $cidC = cred_salvar((array)($_POST['c'] ?? []), $id, $quem);
+            $cC = cred_contas()[$cidC];
+            registrar($quem, $id ? 'corrigiu crédito a receber' : 'cadastrou crédito a receber', "#$cidC {$cC['bem']} / {$cC['comprador']} R$ " . brl($cC['valor']));
+            $msg = ($id ? 'Crédito corrigido: ' : 'Crédito cadastrado: ') . "{$cC['bem']} ({$cC['comprador']}).";
+            $_GET['c'] = $cidC;
+        } elseif ($a === 'cred_lanc') {
+            $cidC = (int)($_POST['conta'] ?? 0);
+            $lC = cred_lanc_salvar($cidC, (array)($_POST['l'] ?? []), $id, $quem);
+            $cC = cred_contas()[$cidC];
+            $rC = cred_resumo($cC);
+            registrar($quem, $id ? 'corrigiu abatimento de crédito' : 'lançou abatimento de crédito', "#$cidC {$cC['bem']}: {$lC['descricao']} R$ " . brl($lC['valor']));
+            $msg = ($id ? 'Abatimento corrigido. ' : 'Abatimento de ' . rh_rs((float)$lC['valor']) . ' lançado. ') . ($rC['quitado'] ? "{$cC['bem']} QUITADO." : 'Falta receber ' . rh_rs($rC['falta']) . '.');
+            $_GET['c'] = $cidC;
+        } elseif ($a === 'cred_excluir') {
+            if ($lC = cred_lanc_excluir($id)) {
+                $cC = cred_contas()[(int)$lC['conta_id']] ?? ['bem' => '?'];
+                registrar($quem, 'excluiu abatimento de crédito', "#{$lC['conta_id']} {$cC['bem']}: {$lC['data']} {$lC['descricao']} R$ " . brl($lC['valor']));
+                $msg = 'Abatimento excluído. O valor voltou para o saldo.';
+                $_GET['c'] = (int)$lC['conta_id'];
+            }
         } elseif ($a === 'dre_puxar' || $a === 'dre_puxar13') {
             $mesP = (string)($_POST['mes'] ?? '');
             if (!dre_mes_ok($mesP)) throw new RuntimeException('Escolha o mês.');
@@ -927,12 +951,12 @@ $AREA_PAG = ['vendas' => 'vendas.lista', 'excluir' => 'vendas.lista', 'mes' => '
     'comissoes' => 'com.lista', 'planilha' => 'com.planilha', 'gestores' => 'cfg.gest', 'config' => 'admin', 'senha' => '', 'trocar' => '',
     'recolhimentos' => 'rec.lista', 'rec_teste' => 'rec.teste', 'rec_comissao' => 'rec.com', 'instalacoes' => 'inst.lista', 'inst_comissao' => 'inst.com', 'inst_analise' => 'inst.analise', 'inst_rank' => 'inst.rank',
     'rh_lancar' => 'rh.lanc', 'rh_fecha' => 'rh.fecha', 'rh_func' => 'rh.func', 'rh_cfg' => 'admin', 'recibos' => 'recibos', 'auditoria' => 'recibos.audit',
-    'serv' => 'serv.saldo', 'serv_extrato' => 'serv.saldo', 'serv_lista' => 'serv.saldo', 'serv_lancar' => 'serv', 'serv_cad' => 'serv.cad', 'colab' => 'cfg.colab', 'rixc' => 'admin', 'aluguel' => 'aluguel.ver',
+    'serv' => 'serv.saldo', 'serv_extrato' => 'serv.saldo', 'serv_lista' => 'serv.saldo', 'serv_lancar' => 'serv', 'serv_cad' => 'serv.cad', 'colab' => 'cfg.colab', 'rixc' => 'admin', 'aluguel' => 'aluguel.ver', 'credito' => 'cred.ver',
     'dre' => 'dre.ver', 'dre_altas' => 'dre.ver', 'dre_sim' => 'dre.ver', 'dre_cfg' => 'dre.cfg'];
 if (!isset($AREA_PAG[$p])) $p = 'vendas';
 if ($logado && $p !== 'trocar' && ($_GET['p'] ?? '') === '' && !$pode('vendas.lista')) {
     // tela inicial: a primeira opção liberada, na ordem do menu
-    foreach (['dash', 'mes', 'comissoes', 'planilha', 'recolhimentos', 'rec_teste', 'rec_comissao', 'instalacoes', 'inst_analise', 'inst_rank', 'inst_comissao', 'rh_lancar', 'rh_fecha', 'rh_func', 'serv', 'serv_lancar', 'serv_cad', 'aluguel', 'dre', 'recibos', 'auditoria', 'gestores', 'vendedores', 'planos', 'colab'] as $pg)
+    foreach (['dash', 'mes', 'comissoes', 'planilha', 'recolhimentos', 'rec_teste', 'rec_comissao', 'instalacoes', 'inst_analise', 'inst_rank', 'inst_comissao', 'rh_lancar', 'rh_fecha', 'rh_func', 'serv', 'serv_lancar', 'serv_cad', 'aluguel', 'credito', 'dre', 'recibos', 'auditoria', 'gestores', 'vendedores', 'planos', 'colab'] as $pg)
         if ($pode($AREA_PAG[$pg])) { $p = $pg; break; }
 }
 if ($logado && $AREA_PAG[$p] !== '' && !($AREA_PAG[$p] === 'admin' ? $admin : $pode($AREA_PAG[$p]))) $p = 'sem';
@@ -985,6 +1009,7 @@ $ICONES = [
     'recibos' => '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
     'serv' => '<path d="M2 21h20M5 21V9l3-2v14M16 21V9l3-2v14M8 10h8M8 14h8"/>',
     'aluguel' => '<path d="M3 9l1.5-5h15L21 9M3 9v11h18V9M3 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3M10 20v-5h4v5"/>',
+    'credito' => '<path d="M5 17h14v-5l-2-5H7l-2 5z"/><path d="M5 12h14"/><circle cx="8" cy="17" r="2"/><circle cx="16" cy="17" r="2"/>',
     'dre' => '<path d="M4 4v16h16"/><path d="M8 15l3-4 3 2 5-6"/><path d="M15 7h4v4"/>',
     'rh' => '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.4 3.6 5.2"/>',
 ];
@@ -1300,6 +1325,7 @@ th.c,td.c{text-align:center}
     . $grupo('rh', 'RH', [['rh_lancar', 'Lançamentos', $pode('rh.lanc')], ['rh_fecha', 'Fechamento do mês', $pode('rh.fecha')], ['rh_func', 'Funcionários', $pode('rh.func')], ['rh_cfg', 'Feriados e valores', $admin]])
     . $grupo('serv', 'Serviços em execução', [['serv', 'Saldos', $pode('serv.saldo'), ['serv', 'serv_extrato']], ['serv_lancar', 'Lançar', $pode('serv.lanc') || $pode('serv.pag')], ['serv_lista', 'Serviços lançados', $pode('serv.saldo')], ['serv_cad', 'Equipes, obras, cabos e preços', $pode('serv.cad')]])
     . ($pode('aluguel.ver') ? $aba('aluguel', 'Controle de aluguel') : '')
+    . ($pode('cred.ver') ? $aba('credito', 'Créditos a receber') : '')
     . $grupo('dre', 'DRE e despesas', [['dre', 'DRE do mês', $pode('dre.ver')], ['dre_altas', 'Despesas altas', $pode('dre.ver')], ['dre_sim', 'E se...?', $pode('dre.ver')], ['dre_cfg', 'Ligar contas e metas', $pode('dre.cfg')]])
     . $grupo('recibos', 'Recibos', [['recibos', 'Gerar recibos', (bool)array_filter(array_keys(RECIBO_ORIGENS), fn($o) => $pode('recibos.' . $o))], ['auditoria', 'Auditoria', $pode('recibos.audit')]])
     . $grupo('config', 'Configurações', [['config', 'Permissões', $admin], ['gestores', 'Gestores', $pode('cfg.gest')], ['vendedores', 'Usuários', $pode('cfg.users')], ['planos', 'Planos', $pode('cfg.planos')], ['colab', 'Colaboradores do IXC', $pode('cfg.colab')], ['rixc', 'Contas a pagar no IXC', $admin && destino() === 'ixc']]) ?></nav>
@@ -3448,6 +3474,74 @@ th.c,td.c{text-align:center}
     <label>IPCA estimado para os anos futuros (%)<input name="c[ipca_est]" value="<?= h(str_replace('.', ',', (string)($editA['ipca_est'] ?? '4.50'))) ?>" inputmode="decimal"></label>
     <label class="larga">Observação<input name="c[obs]" value="<?= $vA('obs') ?>" maxlength="300" placeholder="ex.: dono, contato, cláusula do reajuste"></label>
     <div class="larga row"><button class="pri" name="acao" value="aluguel_salvar"><?= $editA ? 'Salvar' : 'Cadastrar contrato' ?></button><?php if ($cA): ?><a href="?p=aluguel&amp;c=<?= $cidA ?>">Cancelar</a><?php endif ?></div>
+  </form>
+  <?php endif ?>
+
+<?php elseif ($p === 'credito'):
+    $ctsC = cred_contas();
+    $cidC = (int)($_GET['c'] ?? 0);
+    if (!isset($ctsC[$cidC])) $cidC = (int)array_key_first($ctsC);
+    $cC = $ctsC[$cidC] ?? null;
+    $podeCadC = $pode('cred.cad');
+    $podeLancC = $pode('cred.lanc');
+    $editC = $podeCadC && (isset($_GET['editar']) || !$cC) ? ($cC && !isset($_GET['novo']) ? $cC : null) : false;
+    $lEditC = null;
+    if ($cC && $podeLancC && isset($_GET['lanc'])) foreach (cred_lancamentos($cC) as $l) if ((int)$l['id'] === (int)$_GET['lanc']) $lEditC = $l;
+    $dataBr = fn(string $d) => $d === '' ? '' : date('d/m/Y', strtotime($d));
+?>
+  <div class="topo"><div><h1>Créditos a receber</h1><p class="small">O que a Sidnet vendeu e está recebendo aos poucos, em serviço ou dinheiro. Cada serviço lançado abate do saldo até quitar.</p></div>
+    <div class="row noprint"><?php if (count($ctsC) > 1): ?><form method="get" class="row"><input type="hidden" name="p" value="credito"><select name="c" aria-label="Crédito" data-auto><?php foreach ($ctsC as $id => $c): ?><option value="<?= (int)$id ?>" <?= $id === $cidC ? 'selected' : '' ?>><?= h($c['bem'] . ' · ' . $c['comprador']) ?></option><?php endforeach ?></select><noscript><button>Ver</button></noscript></form><?php endif ?>
+      <?php if ($cC && $editC === false): ?><button type="button" onclick="print()">Imprimir</button><?php endif ?>
+      <?php if ($podeCadC && $cC && $editC === false): ?><a class="bt" href="?p=credito&amp;c=<?= $cidC ?>&amp;editar=1#form-cr">Corrigir crédito</a><a class="bt" href="?p=credito&amp;novo=1&amp;editar=1#form-cr">+ Outro crédito</a><?php endif ?></div></div>
+  <?php if (!$cC && !$podeCadC): ?><div class="msg">Nenhum crédito cadastrado ainda. Peça ao admin para cadastrar.</div><?php endif ?>
+  <?php if ($cC && $editC === false):
+    $rC = cred_resumo($cC);
+    $lsC = cred_lancamentos($cC);
+  ?>
+  <div class="kpis">
+    <div class="kpi forte"><span>Falta receber</span><b><?= rh_rs($rC['falta']) ?></b><small><?= $rC['quitado'] ? 'quitado' : 'de ' . rh_rs($rC['valor']) ?></small></div>
+    <div class="kpi"><span>Valor da venda</span><b><?= rh_rs($rC['valor']) ?></b><small><?= h($cC['bem']) ?><?= $cC['data_venda'] ? ' · vendido em ' . h($dataBr($cC['data_venda'])) : '' ?></small></div>
+    <div class="kpi"><span>Já recebido</span><b class="ok"><?= rh_rs($rC['pago']) ?></b><small><?= $rC['n'] ?> abatimento(s)<?= $rC['ultimo'] ? ' · último em ' . h($dataBr($rC['ultimo'])) : '' ?></small></div>
+    <div class="kpi"><span>Situação</span><b class="<?= $rC['quitado'] ? 'ok' : 'q' ?>"><?= $rC['quitado'] ? 'Quitado' : $rC['pct'] . '%' ?></b><small><?= $rC['quitado'] ? 'nada mais a receber' : 'já pago' ?></small></div>
+  </div>
+  <div class="card al-linha">
+    <div class="row" style="justify-content:space-between"><b><?= h($cC['bem']) ?> · vendido para <?= h($cC['comprador']) ?></b><span class="small"><?= $rC['quitado'] ? 'Quitado' : 'Pago em serviços até quitar' ?></span></div>
+    <div class="al-barra" role="img" aria-label="<?= $rC['pct'] ?>% já recebido"><i style="width:<?= $rC['pct'] ?>%"></i></div>
+    <div class="row small" style="justify-content:space-between"><span><?= rh_rs($rC['pago']) ?> recebidos (<?= $rC['pct'] ?>%)</span><span><?= $rC['quitado'] ? 'Quitado' : 'Falta ' . rh_rs($rC['falta']) ?></span></div>
+    <?php if ($cC['obs'] !== ''): ?><p class="small" style="margin:0"><?= h($cC['obs']) ?></p><?php endif ?>
+  </div>
+  <?php if ($podeLancC && (!$rC['quitado'] || $lEditC)): ?>
+  <form method="post" action="?p=credito&amp;c=<?= $cidC ?>" class="card rec-form noprint" id="form-ab"><?= csrf_campo() ?><input type="hidden" name="id" value="<?= (int)($lEditC['id'] ?? 0) ?>"><input type="hidden" name="conta" value="<?= $cidC ?>">
+    <h2 class="larga" style="margin:0"><?= $lEditC ? 'Corrigir abatimento' : 'Lançar serviço (abate do saldo)' ?></h2>
+    <label>Data<input type="date" name="l[data]" value="<?= h($lEditC['data'] ?? date('Y-m-d')) ?>" required></label>
+    <label>Valor (R$)<input name="l[valor]" value="<?= h(brl((string)($lEditC['valor'] ?? ''))) ?>" inputmode="decimal" placeholder="0,00" required></label>
+    <label class="larga">Descrição do serviço<input name="l[descricao]" value="<?= h($lEditC['descricao'] ?? '') ?>" maxlength="200" placeholder="ex.: lançamento de fibra no bairro X" required></label>
+    <div class="larga row"><button class="pri" name="acao" value="cred_lanc"><?= $lEditC ? 'Salvar' : 'Lançar abatimento' ?></button><?php if ($lEditC): ?><a href="?p=credito&amp;c=<?= $cidC ?>">Cancelar</a><?php else: ?><span class="small">Falta receber: <?= rh_rs($rC['falta']) ?></span><?php endif ?></div>
+  </form>
+  <?php endif ?>
+  <div class="card"><h2>Extrato</h2><p class="small" style="margin:0 0 8px">Do mais antigo para o mais novo. "Saldo" é quanto ainda faltava receber depois de cada abatimento.</p>
+    <div class="tw"><table class="rec"><thead><tr><th>Data</th><th>Descrição</th><th class="r">Valor</th><th class="r">Saldo</th><th class="noprint">Lançado por</th><?php if ($podeLancC): ?><th class="noprint"></th><?php endif ?></tr></thead>
+      <tr><td class="n"><?= h($dataBr($cC['data_venda'])) ?></td><td><b>Venda: <?= h($cC['bem']) ?> para <?= h($cC['comprador']) ?></b></td><td class="n r"></td><td class="n r"><b><?= rh_rs($rC['valor']) ?></b></td><td class="noprint"></td><?php if ($podeLancC): ?><td class="noprint"></td><?php endif ?></tr>
+    <?php foreach ($lsC as $l): ?>
+      <tr><td class="n"><?= h($dataBr($l['data'])) ?></td><td><?= h($l['descricao']) ?></td><td class="n r ok-t">− <?= rh_rs((float)$l['valor']) ?></td><td class="n r"><b><?= $l['saldo'] < 0.005 ? '<span class="pill ok">quitado</span>' : rh_rs($l['saldo']) ?></b></td><td class="small noprint"><?= h($l['lancado_por']) ?></td>
+        <?php if ($podeLancC): ?><td class="noprint"><div class="row" style="flex-wrap:nowrap"><a class="bt" href="?p=credito&amp;c=<?= $cidC ?>&amp;lanc=<?= (int)$l['id'] ?>#form-ab">Corrigir</a><form method="post" action="?p=credito&amp;c=<?= $cidC ?>" class="in" onsubmit="return confirm('Excluir este abatimento? O valor volta para o saldo.')"><?= csrf_campo() ?><input type="hidden" name="id" value="<?= (int)$l['id'] ?>"><button class="del" name="acao" value="cred_excluir">Excluir</button></form></div></td><?php endif ?></tr>
+    <?php endforeach ?>
+    <?php if (!$lsC): ?><tr><td colspan="6" class="small">Nenhum abatimento lançado ainda.</td></tr><?php endif ?>
+      <tr class="al-tot"><td colspan="2"><b>Total recebido</b></td><td class="n r ok-t"><b><?= rh_rs($rC['pago']) ?></b></td><td class="n r"><b><?= $rC['quitado'] ? 'Quitado' : 'Falta ' . rh_rs($rC['falta']) ?></b></td><td class="noprint"></td><?php if ($podeLancC): ?><td class="noprint"></td><?php endif ?></tr>
+    </table></div>
+  </div>
+  <?php endif ?>
+  <?php if ($editC !== false): $vC = fn(string $k, string $pad = '') => h((string)($editC[$k] ?? $pad)); ?>
+  <form method="post" action="?p=credito" class="card rec-form" id="form-cr"><?= csrf_campo() ?><input type="hidden" name="id" value="<?= (int)($editC['id'] ?? 0) ?>">
+    <h2 class="larga" style="margin:0"><?= $editC ? 'Corrigir crédito: ' . h($editC['bem']) : 'Cadastrar crédito a receber' ?></h2>
+    <label>O que foi vendido<input name="c[bem]" value="<?= $vC('bem') ?>" maxlength="80" placeholder="ex.: Gol" required></label>
+    <label>Vendido para<input name="c[comprador]" value="<?= $vC('comprador') ?>" maxlength="80" placeholder="ex.: Fibra Star" required></label>
+    <label>Valor total da venda (R$)<input name="c[valor]" value="<?= h(brl((string)($editC['valor'] ?? ''))) ?>" inputmode="decimal" placeholder="0,00" required></label>
+    <label>Data da venda<input type="date" name="c[data_venda]" value="<?= $vC('data_venda') ?>"></label>
+    <?php if (!$editC): ?><label>Já recebido até hoje (R$)<input name="c[ja_pago]" inputmode="decimal" placeholder="0,00"></label><?php endif ?>
+    <label class="larga">Observação<input name="c[obs]" value="<?= $vC('obs') ?>" maxlength="300" placeholder="ex.: pago em serviços de rede"></label>
+    <div class="larga row"><button class="pri" name="acao" value="cred_salvar"><?= $editC ? 'Salvar' : 'Cadastrar crédito' ?></button><?php if ($cC): ?><a href="?p=credito&amp;c=<?= $cidC ?>">Cancelar</a><?php endif ?></div>
+    <?php if (!$editC): ?><p class="larga small" style="margin:0">"Já recebido até hoje" entra no extrato como o primeiro abatimento. Depois é só lançar cada serviço novo.</p><?php endif ?>
   </form>
   <?php endif ?>
 
