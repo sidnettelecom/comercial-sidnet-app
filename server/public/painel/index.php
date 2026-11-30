@@ -856,6 +856,12 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             registrar($quem, 'puxou a DRE do IXC', "$txtP: $nR recebimento(s) " . rh_rs($tR) . ", $nP pagamento(s) " . rh_rs($tP));
             $msg = "Puxado do IXC ($txtP): $nR recebimento(s) somando " . rh_rs($tR) . " e $nP pagamento(s) somando " . rh_rs($tP) . '. Nada foi gravado no IXC.';
         } elseif ($a === 'dre_plano') {
+            foreach (['tab_ana' => 'tabela_analitica', 'tab_sin' => 'tabela_sintetica'] as $campoT => $kT) {
+                if (!isset($_POST[$campoT])) continue;
+                $vT = strtolower(trim((string)$_POST[$campoT]));
+                if ($vT !== '' && !preg_match('/^[a-z0-9_]+$/', $vT)) throw new RuntimeException('Nome de tabela inválido.');
+                dre_cfg_gravar($kT, $vT);
+            }
             $nPl = dre_plano_buscar();
             registrar($quem, 'leu o plano de contas do IXC', "$nPl conta(s)");
             $msg = "$nPl contas lidas do plano de contas do IXC. Nada foi gravado no IXC.";
@@ -3765,6 +3771,15 @@ th.c,td.c{text-align:center}
   <form method="post" class="card"><?= csrf_campo() ?>
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Em que linha da DRE entra cada conta do IXC</h2>
       <span class="row"><span class="small"><?= $planoD ? count($planoD) . ' contas do plano lidas em ' . h(dre_plano_em()) : 'Plano de contas ainda não lido' ?></span><button name="acao" value="dre_plano">Ler plano de contas do IXC</button></span></div>
+    <?php $pjD = dre_plano_json(); if (!empty($pjD['diag'])): ?>
+    <details class="small" style="margin:6px 0 10px"<?= count(array_filter(dre_contas_usadas(), fn($u) => $u['conta'] !== '' && !isset($planoD[$u['conta']]))) ? ' open' : '' ?>><summary>O que o IXC respondeu na última leitura (para conferir os nomes e os grupos)</summary>
+      <p style="margin:6px 0">Contas analíticas lidas da tabela <b><?= h((string)($pjD['tabela'] ?? '') ?: 'nenhuma') ?></b>. <?= count(dre_plano_grupos()) ?> conta(s) com grupo (conta sintética).</p>
+      <ul style="margin:4px 0 6px 18px"><?php foreach ($pjD['diag'] as [$tD, $rD]): ?><li><b><?= h((string)$tD) ?></b>: <?= h((string)$rD) ?></li><?php endforeach ?></ul>
+      <?php if (!empty($pjD['exemplo'])): ?><p style="margin:4px 0;word-break:break-all">Exemplo: <?= h((string)$pjD['exemplo']) ?></p><?php endif ?>
+      <p style="margin:6px 0">Se o nome das tabelas no seu IXC for outro, digite aqui e clique em Ler de novo (vazio = o portal procura):</p>
+      <div class="row"><input name="tab_ana" value="<?= h(dre_cfg('tabela_analitica')) ?>" placeholder="tabela das analíticas" size="26"><input name="tab_sin" value="<?= h(dre_cfg('tabela_sintetica')) ?>" placeholder="tabela das sintéticas" size="26"><button name="acao" value="dre_plano">Ler de novo</button></div>
+    </details>
+    <?php endif ?>
     <p class="small">Embaixo de cada conta aparecem exemplos do que foi pago nela (fornecedor e documento) e o link "ver lançamentos", para saber o que ela é. Feito uma vez. As contas que já apareceram nos meses puxados estão aqui, da que mais movimentou para a que menos. Mudou a linha, a DRE de todos os meses muda junto (não precisa puxar de novo).</p>
     <p><label>Contas a receber sem conta ligada entram em <select name="rec_padrao"><?php foreach (DRE_LINHAS as $l => [$g, $n]) if ($g === 'rec'): ?><option value="<?= $l ?>" <?= $l === dre_linha_padrao_rec() ? 'selected' : '' ?>><?= h($n) ?></option><?php endif ?></select></label></p>
     <div class="tw"><table><thead><tr><th>Conta contábil no IXC</th><th>Tipo</th><th class="r">Total puxado</th><th>Linha da DRE</th></tr></thead><tbody>
