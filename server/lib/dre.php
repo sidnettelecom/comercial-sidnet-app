@@ -557,7 +557,7 @@ function dre_nomes_completar(int $max = 300): int
     }
     // 2) o resto, direto no IXC pelo código
     require_once __DIR__ . '/ixc.php';
-    $tabs = array_values(array_unique(array_filter([$j['tabela'] ?? '', $rx['tabela'] ?? '', rixc_campos()['tabela_contabil'] ?? '', 'planejamento_analitico', 'fn_planejamento_analitico', 'contabil_conta_analitica', 'planejamento', 'fn_planejamento', 'plano_contas'])));
+    $tabs = array_values(array_unique(array_filter(array_merge([dre_cfg('tabela_analitica'), $j['tabela'] ?? '', $rx['tabela'] ?? '', rixc_campos()['tabela_contabil'] ?? ''], DRE_TABS_ANALITICA))));
     $achou = 0;
     $tabOk = '';
     foreach ($faltam as $cod) {
@@ -565,52 +565,169 @@ function dre_nomes_completar(int $max = 300): int
         foreach ($tabOk !== '' ? [$tabOk] : $tabs as $t) {
             try { $r = ixc()->um($t, 'id', $cod); } catch (Throwable) { $r = null; }
             if (!$r) continue;
-            foreach (['descricao', 'planejamento', 'conta', 'nome', 'titulo'] as $c) {
-                if (!empty($r[$c]) && is_string($r[$c]) && !ctype_digit($r[$c])) { $contas[$cod] = mb_substr(trim($r[$c]), 0, 80); $achou++; $tabOk = $t; break 2; }
-            }
+            if (($nR = dre_nome_de($r)) !== '') { $contas[$cod] = mb_substr($nR, 0, 80); $achou++; $tabOk = $t; break; }
         }
     }
     ksort($contas, SORT_NATURAL);
-    file_put_contents($f, json_encode(['em' => $j['em'] ?? date('d/m/Y H:i'), 'tabela' => $j['tabela'] ?? $tabOk, 'contas' => $contas, 'grupos' => $j['grupos'] ?? []], JSON_UNESCAPED_UNICODE));
+    $j['em'] ??= date('d/m/Y H:i');
+    if (($j['tabela'] ?? '') === '') $j['tabela'] = $tabOk;
+    $j['contas'] = $contas;
+    file_put_contents($f, json_encode($j, JSON_UNESCAPED_UNICODE));
     return $achou;
 }
 
+/** Tabelas do IXC onde podem estar as contas contábeis analíticas e as sintéticas (o nome muda de versão para versão). */
+const DRE_TABS_ANALITICA = ['contabil_conta_analitica', 'conta_contabil_analitica', 'contabil_analitica', 'contabil_contas_analiticas', 'contas_contabeis_analiticas', 'plano_contas_analitica', 'contabil_plano_contas', 'contabil_conta', 'conta_contabil', 'contas_contabeis', 'planejamento_analitico', 'fn_planejamento_analitico', 'planejamento', 'fn_planejamento', 'plano_contas'];
+const DRE_TABS_SINTETICA = ['contabil_conta_sintetica', 'conta_contabil_sintetica', 'contabil_sintetica', 'contabil_contas_sinteticas', 'contas_contabeis_sinteticas', 'plano_contas_sintetica', 'planejamento_sintetico', 'fn_planejamento_sintetico', 'planejamento', 'fn_planejamento', 'plano_contas'];
+
+/** Nome de uma conta no registro do IXC: o primeiro campo de texto com cara de nome. */
+function dre_nome_de(array $r): string
+{
+    $pref = ['descricao', 'planejamento', 'conta', 'nome', 'titulo', 'conta_contabil', 'conta_contabil_analitica', 'conta_contabil_sintetica', 'conta_analitica', 'conta_sintetica', 'descricao_conta', 'nome_conta'];
+    $ok = fn($v) => is_string($v) && trim($v) !== '' && !preg_match('/^[\d.,\-\/: ]+$/', $v) && mb_strlen(trim($v)) > 2;
+    foreach ($pref as $c) if (isset($r[$c]) && $ok($r[$c])) return trim($r[$c]);
+    foreach ($r as $k => $v) {
+        if (preg_match('/^(id|tipo|subtipo|status|ativo|regime|data|ultima|classifica|dominio|natureza|cod)/i', (string)$k) || preg_match('/_dominio$|^conta_dominio$/', (string)$k)) continue;
+        if ($ok($v) && preg_match('/descri|nome|conta|planej|titulo/i', (string)$k)) return trim($v);
+    }
+    return '';
+}
+
+/** Lê uma tabela inteira do IXC: [registros por id, erro ou ''] */
+function dre_ler_tabela(string $t): array
+{
+    try {
+        $rs = ixc()->listar($t, 'id', '0', '>', 20000, 'asc');
+    } catch (Throwable $e) {
+        return [[], mb_substr($e->getMessage(), 0, 140)];
+    }
+    $out = [];
+    foreach ($rs as $r) if (isset($r['id'])) $out[(string)$r['id']] = $r;
+    return [$out, ''];
+}
+
+/** "campo=valor; campo=valor" de um registro, curto, para mostrar na tela o que o IXC mandou. */
+function dre_registro_txt(array $r): string
+{
+    $t = [];
+    foreach ($r as $k => $v) if (is_scalar($v) && (string)$v !== '') $t[] = $k . '=' . mb_substr((string)$v, 0, 40);
+    return mb_substr(implode('; ', $t), 0, 600);
+}
+
 /**
- * Lê o plano de contas do IXC (todas as contas analíticas, de receita e de despesa; sem as contas de cada cliente
- * e fornecedor). Só leitura. Devolve quantas contas achou.
+ * Lê o plano de contas do IXC. Só leitura.
+ * 1) Conta contábil analítica: das tabelas prováveis, fica a que tem mais códigos dos que aparecem nos lançamentos.
+ * 2) Conta contábil sintética (o grupo) de cada analítica e o nível superior dela, para mostrar
+ *    "Despesas Operacionais > Despesas Água e Energia" e sugerir a linha da DRE.
+ * Guarda o que cada tabela respondeu (para conferir na tela). Devolve quantas contas achou.
  */
 function dre_plano_buscar(): int
 {
     require_once __DIR__ . '/ixc.php';
     require_once __DIR__ . '/recibos_ixc.php';
-    $pref = rixc_despesas_ixc()['tabela'] ?? '';
-    $tabs = array_values(array_unique(array_filter([$pref, rixc_campos()['tabela_contabil'] ?? '', 'planejamento_analitico', 'fn_planejamento_analitico', 'contabil_conta_analitica', 'planejamento', 'fn_planejamento', 'plano_contas'])));
-    $contas = [];
-    $tab = '';
-    $todos = []; // todas as contas lidas (até as sintéticas, que são os grupos), para achar o grupo de cada uma
+    $usados = array_map('strval', array_column(db()->query("SELECT DISTINCT conta FROM dre_lanc WHERE conta <> ''")->fetchAll(), 'conta'));
+    $usados = array_merge($usados, array_map('strval', array_keys(dre_mapa())));
+    $usados = array_values(array_unique($usados));
+    $fixa = dre_cfg('tabela_analitica');
+    $tabs = $fixa !== '' ? [$fixa] : array_values(array_unique(array_filter(array_merge([rixc_campos()['tabela_contabil'] ?? '', rixc_despesas_ixc()['tabela'] ?? ''], DRE_TABS_ANALITICA))));
+    $diag = [];
+    $melhor = ['', [], -1];
     foreach ($tabs as $t) {
-        try { $rs = ixc()->listar($t, 'id', '0', '>', 20000, 'asc'); } catch (Throwable) { $rs = []; }
-        foreach ($rs as $r) {
-            foreach (['descricao', 'planejamento', 'conta', 'nome', 'titulo'] as $c) {
-                if (!empty($r[$c]) && is_string($r[$c]) && !ctype_digit($r[$c])) { $todos[(string)$r['id']] = [trim($r[$c]), $r]; break; }
-            }
-            $nome = '';
-            foreach (['descricao', 'planejamento', 'conta', 'nome', 'titulo'] as $c) {
-                if (!empty($r[$c]) && is_string($r[$c]) && !ctype_digit($r[$c])) { $nome = trim($r[$c]); break; }
-            }
-            if ($nome === '') continue;
-            if (isset($r['tipo']) && in_array(up((string)$r['tipo']), ['A', 'P'], true)) continue; // conta de cada cliente / fornecedor
-            if (preg_match('/\((cliente|fornecedor)\)\s*$/i', $nome)) continue;
-            $contas[(string)$r['id']] = mb_substr($nome, 0, 80);
-        }
-        if ($contas) { $tab = $t; break; }
+        [$rs, $erro] = dre_ler_tabela($t);
+        if ($erro !== '' || !$rs) { $diag[] = [$t, $erro !== '' ? 'não respondeu: ' . $erro : 'vazia']; continue; }
+        $comNome = 0;
+        foreach (array_slice($rs, 0, 50, true) as $r) if (dre_nome_de($r) !== '') $comNome++;
+        $hits = 0;
+        foreach ($usados as $u) if (isset($rs[$u])) $hits++;
+        $diag[] = [$t, count($rs) . ' registro(s), ' . $hits . ' de ' . count($usados) . ' código(s) dos lançamentos' . ($comNome ? '' : ', sem campo de nome')];
+        $pontos = $comNome ? $hits * 10 + 1 : 0;
+        if ($pontos > $melhor[2]) $melhor = [$t, $rs, $pontos];
+        if ($usados && $hits === count($usados) && $comNome) break; // achou todas
+    }
+    [$tab, $rs] = $melhor;
+    $contas = [];
+    foreach ($rs as $id => $r) {
+        $nome = dre_nome_de($r);
+        if ($nome === '') continue;
+        $usado = in_array((string)$id, $usados, true);
+        // a lista do IXC pode ter a conta de cada cliente (tipo A) e fornecedor (tipo P): só entra se foi usada
+        if (!$usado && ((isset($r['tipo']) && in_array(up((string)$r['tipo']), ['A', 'P'], true)) || preg_match('/\((cliente|fornecedor)\)\s*$/i', $nome))) continue;
+        $contas[(string)$id] = mb_substr($nome, 0, 80);
     }
     ksort($contas, SORT_NATURAL);
-    file_put_contents(dre_arquivo_plano(), json_encode(['em' => date('d/m/Y H:i'), 'tabela' => $tab, 'contas' => $contas, 'grupos' => dre_grupos_de($todos)], JSON_UNESCAPED_UNICODE));
-    dre_nomes_completar(1000); // as contas usadas que a lista deixou de fora (ex.: tipo diferente) vêm uma por uma
+    $exemplo = '';
+    foreach ($usados as $u) if (isset($rs[$u])) { $exemplo = "$tab, conta $u: " . dre_registro_txt($rs[$u]); break; }
+    [$grupos, $diagS] = $rs ? dre_sinteticas($rs, $usados, $tab) : [[], []];
+    file_put_contents(dre_arquivo_plano(), json_encode(['em' => date('d/m/Y H:i'), 'tabela' => $tab, 'contas' => $contas, 'grupos' => $grupos,
+        'diag' => array_merge($diag, $diagS), 'exemplo' => $exemplo], JSON_UNESCAPED_UNICODE));
+    dre_nomes_completar(1000); // as contas usadas que a lista deixou de fora vêm uma por uma
     $n = count(dre_plano());
-    if (!$n) throw new RuntimeException('Não consegui ler o plano de contas do IXC. Confira se o usuário do portal no IXC pode ver o plano de contas.');
+    if (!$n) throw new RuntimeException('Não consegui ler o plano de contas do IXC. Veja embaixo do botão o que cada tabela do IXC respondeu e mande um print.');
     return $n;
+}
+
+/**
+ * Grupo de cada conta analítica: o campo que aponta para a conta sintética (ex.: id_conta_sintetica) e, na tabela das
+ * sintéticas, o nível superior. Devolve [[código => "Despesas Operacionais > Despesas Água e Energia (4.2.01.018)"], diagnóstico].
+ */
+function dre_sinteticas(array $analiticas, array $usados, string $tabA = ''): array
+{
+    $diag = [];
+    // campo da analítica que aponta para a sintética: o que tem "sintetic" no nome, ou o que mais parece um id de outra tabela
+    $campo = '';
+    $amostra = reset($analiticas) ?: [];
+    foreach ($amostra as $k => $v) if (preg_match('/sintetic/i', (string)$k) && preg_match('/^id|_id$|^id_/i', (string)$k)) { $campo = (string)$k; break; }
+    if ($campo === '') foreach ($amostra as $k => $v) if (preg_match('/sintetic|superior|pai|grupo/i', (string)$k)) { $campo = (string)$k; break; }
+    if ($campo === '') {
+        // sem campo da sintética: talvez a mesma tabela tenha o pai (planejamento com id_pai)
+        $todos = [];
+        foreach ($analiticas as $id => $r) if (($n = dre_nome_de($r)) !== '') $todos[(string)$id] = [$n, $r];
+        $g = dre_grupos_de($todos);
+        $diag[] = ['grupo', $g ? 'grupo achado dentro da própria tabela' : 'não achei o campo da conta sintética (campos: ' . implode(', ', array_keys($amostra)) . ')'];
+        return [$g, $diag];
+    }
+    $ids = [];
+    foreach ($analiticas as $r) if (($v = (string)($r[$campo] ?? '')) !== '' && $v !== '0') $ids[$v] = 1;
+    $fixa = dre_cfg('tabela_sintetica');
+    $melhor = ['', [], -1];
+    // por último a própria tabela das analíticas (plano em que o grupo é outra linha da mesma tabela)
+    foreach ($fixa !== '' ? [$fixa] : array_values(array_unique(array_merge(DRE_TABS_SINTETICA, [$tabA]))) as $t) {
+        if ($t === '') continue;
+        [$rs, $erro] = $t === $tabA ? [$analiticas, ''] : dre_ler_tabela($t);
+        if ($erro !== '' || !$rs) { $diag[] = [$t, $erro !== '' ? 'não respondeu: ' . $erro : 'vazia']; continue; }
+        $hits = count(array_intersect_key($ids, $rs));
+        $diag[] = [$t, count($rs) . ' registro(s), ' . $hits . ' de ' . count($ids) . ' conta(s) sintética(s) usadas'];
+        if ($hits > $melhor[2]) $melhor = [$t, $rs, $hits];
+        if ($hits === count($ids)) break;
+        if ($melhor[2] >= count($ids) / 2) break; // já achou uma boa; não testa a própria tabela
+    }
+    [$tabS, $sint] = $melhor;
+    if (!$sint || $melhor[2] <= 0) { $diag[] = ['grupo', "campo $campo achado, mas nenhuma tabela de contas sintéticas respondeu"]; return [[], $diag]; }
+    // campo da sintética que aponta para o nível superior (na mesma tabela)
+    $sup = '';
+    $pts = [];
+    foreach ($sint as $id => $r) foreach ($r as $k => $v) {
+        if ($k === 'id' || !is_scalar($v) || (string)$v === '' || (string)$v === '0' || (string)$v === (string)$id) continue;
+        if (preg_match('/superior|pai|nivel|sintetic|grupo/i', (string)$k) && isset($sint[(string)$v])) $pts[$k] = ($pts[$k] ?? 0) + 1;
+    }
+    if ($pts) { arsort($pts); $sup = (string)array_key_first($pts); }
+    $out = [];
+    foreach ($analiticas as $id => $r) {
+        $p = (string)($r[$campo] ?? '');
+        if (!isset($sint[$p])) continue;
+        $nomes = [];
+        $clas = trim((string)($sint[$p]['classificacao'] ?? ''));
+        for ($i = 0; $i < 5 && $p !== '' && isset($sint[$p]); $i++) {
+            $n = dre_nome_de($sint[$p]);
+            if ($n !== '') array_unshift($nomes, $n);
+            $p = $sup !== '' ? (string)($sint[$p][$sup] ?? '') : '';
+        }
+        if ($nomes) $out[(string)$id] = mb_substr(implode(' > ', $nomes) . ($clas !== '' ? " ($clas)" : ''), 0, 160);
+    }
+    $exS = '';
+    foreach ($usados as $u) if (isset($analiticas[$u]) && isset($sint[(string)($analiticas[$u][$campo] ?? '')])) { $exS = dre_registro_txt($sint[(string)$analiticas[$u][$campo]]); break; }
+    $diag[] = ['grupo', "conta sintética pelo campo $campo na tabela $tabS" . ($sup !== '' ? ", nível superior pelo campo $sup" : '') . ': ' . count($out) . ' conta(s) com grupo' . ($exS !== '' ? ". Exemplo: $exS" : '')];
+    return [$out, $diag];
 }
 
 /** Grava as linhas das contas: [código => linha ('' apaga)] e a linha padrão das contas a receber. Devolve quantas mudaram. */
@@ -803,6 +920,11 @@ const DRE_SUGESTOES = [
     ['P', '/contab|juridic|advoga|honorario/', 'adm_cont'],
     ['P', '/juro|multa|tarifa|banc|\biof\b|cartorio/', 'fin_jur'],
     ['P', '/manutenc/', 'cus_out'],
+    // só pelo grupo (conta sintética / nível superior), quando o nome não disse nada
+    ['P', '/financeir/', 'fin_jur', 'geral'],
+    ['P', '/comercia|vendas/', 'com_mkt', 'geral'],
+    ['P', '/custo|rede|operacao|tecnic/', 'cus_out', 'geral'],
+    ['P', '/administrativ|operacionais|gerais|despesas/', 'adm_out', 'geral'],
     ['R', '/instalac|ativac|habilitac/', 'rec_inst'],
     ['R', '/mensalidad|plano|assinatura|comunicac|\bscm\b|internet|servico/', 'rec_mens'],
     ['R', '/juro|multa|venda|equipamento|outras/', 'rec_out'],
@@ -812,9 +934,14 @@ const DRE_SUGESTOES = [
 function dre_sugerir_linha(string $origem, string $codigo): string
 {
     require_once __DIR__ . '/ixc.php'; // sem_acento()
-    $txt = mb_strtolower(sem_acento(dre_plano()[$codigo] ?? '') . ' ' . sem_acento(dre_plano_grupos()[$codigo] ?? ''));
-    if (trim($txt) === '') return '';
-    foreach (DRE_SUGESTOES as [$o, $re, $l]) if ($o === $origem && preg_match($re, $txt)) return $l;
+    $nome = mb_strtolower(sem_acento(dre_plano()[$codigo] ?? ''));
+    $grupo = mb_strtolower(sem_acento(dre_plano_grupos()[$codigo] ?? ''));
+    // primeiro só o nome da conta; depois o grupo (mais genérico) de baixo para cima
+    $partes = array_reverse(array_map('trim', explode('>', preg_replace('/\([\d.]+\)\s*$/', '', $grupo) ?? '')));
+    foreach ([false, true] as $geral) foreach (array_merge([$nome], $partes) as $txt) {
+        if (trim($txt) === '') continue;
+        foreach (DRE_SUGESTOES as $r) if ($r[0] === $origem && isset($r[3]) === $geral && preg_match($r[1], $txt)) return $r[2];
+    }
     return '';
 }
 
