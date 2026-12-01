@@ -71,6 +71,9 @@ function rec_tabela(): void
     if (!in_array('assuntos', $colsR, true)) db()->exec('ALTER TABLE rec_regra ADD COLUMN assuntos TEXT');
     db()->exec('CREATE INDEX IF NOT EXISTS rec_os ON recolhimentos (os)');
     if (!in_array('tecnico_ixc', $cols, true)) db()->exec('ALTER TABLE recolhimentos ADD COLUMN tecnico_ixc INTEGER NOT NULL DEFAULT 0'); // 1 = recolhedor veio da O.S no IXC
+    // tipo de cada modelo (ONU, Roteador, ONT) para o relatório dos testes (pedido do ALEX, 2026-12-01).
+    // Fica por modelo: classificou uma vez, vale para todos os equipamentos daquele modelo.
+    db()->exec("CREATE TABLE IF NOT EXISTS rec_modelo_tipo (modelo TEXT PRIMARY KEY, tipo TEXT NOT NULL, alterado_por TEXT NOT NULL DEFAULT '', alterado_em TEXT NOT NULL DEFAULT (datetime('now','localtime')))");
     rec_unir_duplicados();
 }
 
@@ -655,4 +658,119 @@ function rec_teste_salvar(int $id, array $in, string $quem): array
         testado_em = CASE WHEN testado_em = '' THEN datetime('now','localtime') ELSE testado_em END, alterado_por = ? WHERE id = ?")
         ->execute([json_encode($out, JSON_UNESCAPED_UNICODE), $quem, $quem, $id]);
     return rec_um($id);
+}
+
+/*
+ * Relatório dos testes (pedido do ALEX, 2026-12-01): quantos equipamentos testados ficaram funcionando, com defeito
+ * ou para descarte, separados por tipo (ONU, Roteador, ONT), num período. O período é pela data do teste.
+ * O tipo não vem do IXC: é marcado por modelo (tabela rec_modelo_tipo). Modelo sem tipo aparece como "Sem tipo".
+ */
+const REC_TIPOS = ['ONU' => 'ONU', 'ROTEADOR' => 'Roteador', 'ONT' => 'ONT'];
+
+/** Tipo já marcado de cada modelo: ['ZTE F670L' => 'ONT', ...] */
+function rec_tipos(): array
+{
+    return db()->query('SELECT modelo, tipo FROM rec_modelo_tipo')->fetchAll(PDO::FETCH_KEY_PAIR) ?: [];
+}
+
+/** Palpite do tipo pelo nome do modelo (só para já vir marcado no formulário; quem salva confere) */
+function rec_tipo_palpite(string $modelo): string
+{
+    $m = ' ' . up($modelo) . ' ';
+    if (preg_match('/\bONT\b/', $m)) return 'ONT';
+    if (preg_match('/\bONU\b/', $m)) return 'ONU';
+    if (preg_match('/ROTEADOR|ROUTER|ARCHER|TP-?LINK|MERCUSYS|TENDA|D-?LINK|TWIBI|ACTION\s?RG|\bRG\s?\d|\bW[456]-|\bRF\s?\d|DECO|MESH|\bAX\d|\bAC\d{3,4}\b|\bEX\d{3}/', $m)) return 'ROTEADOR';
+    // ONT: GPON com wi-fi (ZTE F670/F680, Huawei HG8245/EG8145, Nokia G-1425, Intelbras 121AC/142x/1420G)
+    if (preg_match('/F6[6-9]\d|HG8245|HG8247|EG814\d|HS8\d{3}|G-?14\d\d|G-?24\d\d|121\s?AC|14[02]\s?[A-Z]|1420G|WIFIBER\s?(AX|AC|121|142)/', $m)) return 'ONT';
+    // ONU: GPON só bridge (ZTE F601/F612, Huawei HG8310/HG8010/EG8010, Intelbras 110/R1, Parks Fiberlink 101)
+    if (preg_match('/F60\d|F61\d|HG8310|HG8010|EG8010|HG8311|\b110\s?[A-Z]?\b|FIBERLINK|\bR1\b|WIFIBER\s?1\d\d\s?G/', $m)) return 'ONU';
+    return '';
+}
+
+/** Grava o tipo dos modelos: $in = ['ZTE F670L' => 'ONT', ...]. Vazio apaga. Devolve quantos mudaram. */
+function rec_tipos_salvar(array $in, string $quem): int
+{
+    $atual = rec_tipos();
+    $n = 0;
+    $ins = db()->prepare("INSERT INTO rec_modelo_tipo (modelo, tipo, alterado_por) VALUES (?, ?, ?)
+        ON CONFLICT(modelo) DO UPDATE SET tipo = excluded.tipo, alterado_por = excluded.alterado_por, alterado_em = datetime('now','localtime')");
+    $del = db()->prepare('DELETE FROM rec_modelo_tipo WHERE modelo = ?');
+    db()->beginTransaction();
+    foreach ($in as $mod => $tipo) {
+        $mod = up(trim((string)$mod));
+        $tipo = (string)$tipo;
+        if ($mod === '' || ($tipo !== '' && !isset(REC_TIPOS[$tipo]))) continue;
+        if (($atual[$mod] ?? '') === $tipo) continue;
+        if ($tipo === '') $del->execute([$mod]); else $ins->execute([$mod, $tipo, $quem]);
+        $n++;
+    }
+    db()->commit();
+    return $n;
+}
+
+/** Período do relatório: [de, ate] (aaaa-mm-dd) a partir do atalho ou das datas digitadas; padrão = mês atual */
+function rec_dash_periodo(string $atalho, string $de, string $ate): array
+{
+    $hoje = date('Y-m-d');
+    switch ($atalho) {
+        case 'mes_passado': return [date('Y-m-01', strtotime('first day of last month')), date('Y-m-t', strtotime('first day of last month'))];
+        case '3meses': return [date('Y-m-01', strtotime('first day of -2 month')), $hoje];
+        case 'ano': return [date('Y-01-01'), $hoje];
+        case 'tudo': return ['2000-01-01', $hoje];
+    }
+    $ok = fn($d) => preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) && strtotime($d) !== false;
+    if ($ok($de) || $ok($ate)) {
+        $de = $ok($de) ? $de : '2000-01-01';
+        $ate = $ok($ate) ? $ate : $hoje;
+        return $de <= $ate ? [$de, $ate] : [$ate, $de];
+    }
+    return [date('Y-m-01'), $hoje];
+}
+
+/**
+ * Números do relatório dos equipamentos testados entre $de e $ate (data do teste).
+ * 'tot' => [ok, defeito, descarte, total, estoque], 'tipo' => [tipo => mesma coisa], 'modelo' => [modelo => [... + tipo]],
+ * 'ruins' => equipamentos com defeito ou descarte (para a lista), 'semTipo' => modelos sem tipo no período.
+ */
+function rec_dash_dados(string $de, string $ate): array
+{
+    $zero = ['ok' => 0, 'defeito' => 0, 'descarte' => 0, 'total' => 0, 'estoque' => 0];
+    $tipos = rec_tipos();
+    $tot = $zero;
+    $porTipo = array_fill_keys(array_merge(array_keys(REC_TIPOS), ['']), $zero);
+    $porMod = [];
+    $ruins = [];
+    foreach (rec_do_mes('', '', 'ok') as $r) {
+        if ($r['testes'] === '' || $r['testes'] === '-') continue;
+        $dia = substr((string)$r['testado_em'], 0, 10);
+        if ($dia < $de || $dia > $ate) continue;
+        foreach (rec_testes($r) as $x) {
+            if (!isset(REC_TESTE_RES[$x['r']])) continue;
+            $mod = $x['modelo'] !== '' ? $x['modelo'] : 'SEM MODELO';
+            $tp = $tipos[$mod] ?? '';
+            $porMod[$mod] ??= $zero + ['tipo' => $tp];
+            foreach ([&$tot, &$porTipo[$tp], &$porMod[$mod]] as &$c) {
+                $c[$x['r']]++;
+                $c['total']++;
+                if ($x['r'] === 'ok' && $x['est']) $c['estoque']++;
+            }
+            unset($c);
+            if ($x['r'] !== 'ok') $ruins[] = $x + ['tipo' => $tp, 'cliente' => $r['cliente'], 'os' => $r['os'], 'id' => $r['id'], 'testado_em' => $r['testado_em'], 'testado_nome' => $r['testado_nome']];
+        }
+    }
+    uasort($porMod, fn($a, $b) => $b['total'] <=> $a['total']);
+    usort($ruins, fn($a, $b) => strcmp($b['testado_em'], $a['testado_em']));
+    $semTipo = array_keys(array_filter($porMod, fn($c) => $c['tipo'] === ''));
+    return ['tot' => $tot, 'tipo' => $porTipo, 'modelo' => $porMod, 'ruins' => $ruins, 'semTipo' => $semTipo];
+}
+
+/** Todos os modelos já usados (recolhidos ou testados) com o tipo marcado: [modelo => tipo] (sem tipo primeiro) */
+function rec_modelos_com_tipo(): array
+{
+    $tipos = rec_tipos();
+    $l = [];
+    foreach (rec_modelos_usados() as $m) $l[$m] = $tipos[$m] ?? '';
+    foreach ($tipos as $m => $t) $l[$m] = $t;
+    uksort($l, fn($a, $b) => [$l[$a] !== '', $a] <=> [$l[$b] !== '', $b]);
+    return $l;
 }

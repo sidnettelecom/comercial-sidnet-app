@@ -147,7 +147,7 @@ const PERM_ACOES = [
     'plano_salvar' => 'cfg.planos', 'plano_novo' => 'cfg.planos', 'plano_ativo' => 'cfg.planos', 'plano_excluir' => 'cfg.planos', 'plano_mover' => 'cfg.planos', 'planos_ixc' => 'cfg.planos',
     'comissoes_salvar' => 'com.lista', 'comissoes_ixc' => 'com.lista', 'planilha_importar' => 'com.planilha', 'planilha_salvar' => 'com.planilha',
     'rec_salvar' => 'rec.lista', 'rec_excluir' => 'rec.lista', 'rec_buscar' => 'rec.lista', 'rec_mais' => 'rec.lista',
-    'rec_teste_salvar' => 'rec.teste', 'rec_imp_puxar' => 'rec.lista', 'rec_marcar' => 'rec.lista', 'rec_imp_cfg' => 'rec.lista', 'rec_imp_assuntos' => 'rec.lista',
+    'rec_teste_salvar' => 'rec.teste', 'rec_tipos_salvar' => 'rec.dash', 'rec_imp_puxar' => 'rec.lista', 'rec_marcar' => 'rec.lista', 'rec_imp_cfg' => 'rec.lista', 'rec_imp_assuntos' => 'rec.lista',
     'rec_regra_salvar' => 'rec.com', 'rec_com_salvar' => 'rec.com', 'rec_pagar' => 'rec.com',
     'inst_salvar' => 'inst.lista', 'inst_excluir' => 'inst.lista', 'inst_buscar' => 'inst.lista', 'inst_mais' => 'inst.lista', 'inst_mais_tec' => 'inst.lista',
     'inst_servicos_salvar' => 'inst.com', 'inst_com_salvar' => 'inst.com', 'inst_pagar' => 'inst.com',
@@ -442,6 +442,10 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $faltaEst = count(array_filter($tsR, fn($x) => $x['r'] === 'ok' && !$x['est']));
             registrar($quem, 'testou equipamentos do recolhimento', "#$id {$rr['cliente']} O.S {$rr['os']} ($nOk de " . count($tsR) . ' OK)');
             $msg = "Teste da O.S de {$rr['cliente']} salvo: $nOk de " . count($tsR) . ' OK.' . ($faltaEst ? " Falta dar entrada de $faltaEst no estoque do IXC (à mão) e marcar aqui." : '');
+        } elseif ($a === 'rec_tipos_salvar') {
+            $n = rec_tipos_salvar((array)($_POST['tipo'] ?? []), $quem);
+            if ($n) registrar($quem, 'marcou tipo dos modelos de equipamento', "$n modelo(s)");
+            $msg = $n ? "Tipo de $n modelo" . ($n === 1 ? '' : 's') . ' salvo. O relatório já conta com ele.' : 'Nada mudou.';
         } elseif ($a === 'rec_imp_puxar') {
             $mesR = (string)($_POST['mes'] ?? '');
             $r = rec_imp_puxar($mesR);
@@ -967,14 +971,14 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
 $p = !empty($gestor['trocar']) ? 'trocar' : ($_GET['p'] ?? '');
 $AREA_PAG = ['vendas' => 'vendas.lista', 'excluir' => 'vendas.lista', 'mes' => 'vendas.mes', 'dash' => 'dash', 'vendedores' => 'cfg.users', 'planos' => 'cfg.planos',
     'comissoes' => 'com.lista', 'planilha' => 'com.planilha', 'gestores' => 'cfg.gest', 'config' => 'admin', 'senha' => '', 'trocar' => '',
-    'recolhimentos' => 'rec.lista', 'rec_teste' => 'rec.teste', 'rec_comissao' => 'rec.com', 'instalacoes' => 'inst.lista', 'inst_comissao' => 'inst.com', 'inst_analise' => 'inst.analise', 'inst_rank' => 'inst.rank',
+    'recolhimentos' => 'rec.lista', 'rec_teste' => 'rec.teste', 'rec_dash' => 'rec.dash', 'rec_comissao' => 'rec.com', 'instalacoes' => 'inst.lista', 'inst_comissao' => 'inst.com', 'inst_analise' => 'inst.analise', 'inst_rank' => 'inst.rank',
     'rh_lancar' => 'rh.lanc', 'rh_fecha' => 'rh.fecha', 'rh_func' => 'rh.func', 'rh_cfg' => 'admin', 'recibos' => 'recibos', 'auditoria' => 'recibos.audit',
     'serv' => 'serv.saldo', 'serv_extrato' => 'serv.saldo', 'serv_lista' => 'serv.saldo', 'serv_lancar' => 'serv', 'serv_cad' => 'serv.cad', 'colab' => 'cfg.colab', 'rixc' => 'admin', 'aluguel' => 'aluguel.ver', 'credito' => 'cred.ver',
     'dre' => 'dre.ver', 'dre_altas' => 'dre.ver', 'dre_sim' => 'dre.ver', 'dre_cfg' => 'dre.cfg'];
 if (!isset($AREA_PAG[$p])) $p = 'vendas';
 if ($logado && $p !== 'trocar' && ($_GET['p'] ?? '') === '' && !$pode('vendas.lista')) {
     // tela inicial: a primeira opção liberada, na ordem do menu
-    foreach (['dash', 'mes', 'comissoes', 'planilha', 'recolhimentos', 'rec_teste', 'rec_comissao', 'instalacoes', 'inst_analise', 'inst_rank', 'inst_comissao', 'rh_lancar', 'rh_fecha', 'rh_func', 'serv', 'serv_lancar', 'serv_cad', 'aluguel', 'credito', 'dre', 'recibos', 'auditoria', 'gestores', 'vendedores', 'planos', 'colab'] as $pg)
+    foreach (['dash', 'mes', 'comissoes', 'planilha', 'recolhimentos', 'rec_teste', 'rec_dash', 'rec_comissao', 'instalacoes', 'inst_analise', 'inst_rank', 'inst_comissao', 'rh_lancar', 'rh_fecha', 'rh_func', 'serv', 'serv_lancar', 'serv_cad', 'aluguel', 'credito', 'dre', 'recibos', 'auditoria', 'gestores', 'vendedores', 'planos', 'colab'] as $pg)
         if ($pode($AREA_PAG[$pg])) { $p = $pg; break; }
 }
 if ($logado && $AREA_PAG[$p] !== '' && !($AREA_PAG[$p] === 'admin' ? $admin : $pode($AREA_PAG[$p]))) $p = 'sem';
@@ -1326,6 +1330,18 @@ th.c,td.c{text-align:center}
 @media (max-width:700px){.dre-sim .sl{grid-template-columns:1fr 60px}.dre-sim .sl input{grid-column:1/-1;grid-row:2}.dre-sim .sl small{display:none}}
 .dre-conf .kpis{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}.dre-conf .kpis b{font-size:22px}.dre-conf .kpis small{display:block;font-size:12.5px;color:var(--muted)}
 @media print{.lado,.noprint{display:none!important}}
+/* relatório dos testes (Recolhimento) */
+.rd-filtro{display:flex;flex-wrap:wrap;gap:8px;align-items:end}.rd-filtro label{display:grid;gap:2px;font-size:12.5px;color:var(--muted)}
+.rd-atalhos{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.rd-atalhos a{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--ink);text-decoration:none;font-size:13px;font-weight:600}.rd-atalhos a.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+.rd-tipos{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.rd-tipo h3{margin:0 0 2px;font-size:16px;display:flex;justify-content:space-between;align-items:baseline}.rd-tipo h3 span{font-size:13px;color:var(--muted);font-weight:600}
+.rd-barra{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line);margin:10px 0}.rd-barra i{display:block;height:100%}
+.rd-ok{background:#16a34a}.rd-def{background:#f59e0b}.rd-des{background:#dc2626}
+.rd-leg{display:grid;gap:4px;font-size:13.5px}.rd-leg div{display:flex;justify-content:space-between;gap:8px}.rd-leg b{font-variant-numeric:tabular-nums}
+.rd-leg b .small{margin-left:6px;font-weight:600}
+.rd-leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi b.rd-a{color:#b45309}
 </style>
 <style>.senha-box{position:relative;display:block}.senha-box input{width:100%;box-sizing:border-box;padding-right:48px}.olho{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0!important;background:transparent!important;box-shadow:none!important;color:#475569;display:flex;align-items:center;justify-content:center;border-radius:8px;cursor:pointer;padding:0}.olho:hover{background:#eef2ff}.olho .risco{display:none}.olho[aria-pressed="true"] .risco{display:inline}</style>
 <script src="/painel/olho.js?v=6" defer></script>
@@ -1338,7 +1354,7 @@ th.c,td.c{text-align:center}
   <div class="marca"><img src="/app/logo-96.png" alt="" width="48" height="48"><div><b>Portal Sidnet</b><span>Comercial, financeiro e campo</span></div><a class="sair" href="?sair=1" title="Sair (<?= h($quem) ?>)">Sair</a></div>
   <nav aria-label="Seções"><?= ($pode('dash') ? $aba('dash', 'Dashboard') : '')
     . $grupo('vendas', 'Vendas', [['vendas', 'Vendas', $pode('vendas.lista'), ['vendas', 'excluir']], ['mes', 'Vendas do mês', $pode('vendas.mes')], ['comissoes', 'Comissões', $pode('com.lista')], ['planilha', 'Comissões planilha', $pode('com.planilha')] /* PLANILHA-TEMP */])
-    . $grupo('recolhimento', 'Recolhimento', [['recolhimentos', 'Recolhimentos', $pode('rec.lista')], ['rec_teste', 'Teste de equipamentos', $pode('rec.teste')], ['rec_comissao', 'Comissão', $pode('rec.com')]])
+    . $grupo('recolhimento', 'Recolhimento', [['recolhimentos', 'Recolhimentos', $pode('rec.lista')], ['rec_teste', 'Teste de equipamentos', $pode('rec.teste')], ['rec_dash', 'Relatório dos testes', $pode('rec.dash')], ['rec_comissao', 'Comissão', $pode('rec.com')]])
     . $grupo('instalacao', 'Instalação', [['instalacoes', 'Instalações concluídas', $pode('inst.lista')], ['inst_analise', 'Análise da instalação', $pode('inst.analise')], ['inst_rank', 'Melhores técnicos', $pode('inst.rank')], ['inst_comissao', 'Comissões', $pode('inst.com')]])
     . $grupo('rh', 'RH', [['rh_lancar', 'Lançamentos', $pode('rh.lanc')], ['rh_fecha', 'Fechamento do mês', $pode('rh.fecha')], ['rh_func', 'Funcionários', $pode('rh.func')], ['rh_cfg', 'Feriados e valores', $admin]])
     . $grupo('serv', 'Serviços em execução', [['serv', 'Saldos', $pode('serv.saldo'), ['serv', 'serv_extrato']], ['serv_lancar', 'Lançar', $pode('serv.lanc') || $pode('serv.pag')], ['serv_lista', 'Serviços lançados', $pode('serv.saldo')], ['serv_cad', 'Equipes, obras, cabos e preços', $pode('serv.cad')]])
@@ -2141,6 +2157,103 @@ th.c,td.c{text-align:center}
   </form>
   <?php endforeach ?>
   <?php if (!$linT): ?><div class="card small"><?= $abaT === 'fila' ? 'Nenhum equipamento esperando teste.' : 'Nenhuma O.S testada com fechamento em ' . h(mes_nome($mesT)) . '.' ?></div><?php endif ?>
+
+<?php elseif ($p === 'rec_dash'):
+    $atD = (string)($_GET['at'] ?? '');
+    [$deD, $ateD] = rec_dash_periodo($atD, (string)($_GET['de'] ?? ''), (string)($_GET['ate'] ?? ''));
+    if ($atD === '' && !isset($_GET['de']) && !isset($_GET['ate'])) $atD = 'mes';
+    $dd = rec_dash_dados($deD, $ateD);
+    $totD = $dd['tot'];
+    $pct = fn(int $n, int $t): string => $t ? number_format($n * 100 / $t, 0, ',', '.') . '%' : '—';
+    $dtD = fn(string $d): string => $d === '2000-01-01' ? 'o começo' : date('d/m/Y', strtotime($d));
+    $linkD = '?p=rec_dash&amp;' . ($atD !== '' && $atD !== 'mes' ? 'at=' . h($atD) : 'de=' . h($deD) . '&amp;ate=' . h($ateD));
+    $tiposD = rec_tipos();
+    $todosModD = rec_modelos_com_tipo();
+    foreach (array_keys($dd['modelo']) as $m) if ($m !== 'SEM MODELO' && !isset($todosModD[$m])) $todosModD[$m] = '';
+    $nSemTipoD = count(array_filter($todosModD, fn($t) => $t === ''));
+?>
+  <div class="topo"><div><h1>Relatório dos testes</h1><p class="small">Quantos equipamentos recolhidos foram testados e como ficaram: funcionando, com defeito ou descarte, separados por ONU, Roteador e ONT. Conta pela <b>data do teste</b>. O tipo vem do modelo: marque uma vez o tipo de cada modelo no fim da página.</p></div></div>
+  <div class="card">
+    <nav class="rd-atalhos" aria-label="Período" style="margin-top:0">
+      <?php foreach (['mes' => 'Este mês', 'mes_passado' => 'Mês passado', '3meses' => 'Últimos 3 meses', 'ano' => 'Este ano', 'tudo' => 'Tudo'] as $ak => $an): ?>
+        <a href="?p=rec_dash<?= $ak === 'mes' ? '' : '&amp;at=' . $ak ?>" class="<?= $atD === $ak ? 'on' : '' ?>"><?= h($an) ?></a>
+      <?php endforeach ?>
+    </nav>
+    <form method="get" class="rd-filtro"><input type="hidden" name="p" value="rec_dash">
+      <label>De<input type="date" name="de" value="<?= h($deD === '2000-01-01' ? '' : $deD) ?>"></label>
+      <label>Até<input type="date" name="ate" value="<?= h($ateD) ?>"></label>
+      <button>Ver período</button>
+      <span class="small">Mostrando testes de <b><?= h($dtD($deD)) ?></b> até <b><?= h($dtD($ateD)) ?></b>.</span>
+    </form>
+  </div>
+
+  <div class="kpis" style="margin-top:12px">
+    <div class="kpi forte"><span>Equipamentos testados</span><b><?= $totD['total'] ?></b><small><?= $totD['estoque'] ?> já voltaram ao estoque no IXC</small></div>
+    <div class="kpi"><span>Funcionando</span><b class="ok"><?= $totD['ok'] ?></b><small><?= $pct($totD['ok'], $totD['total']) ?> dos testados</small></div>
+    <div class="kpi"><span>Com defeito</span><b class="rd-a"><?= $totD['defeito'] ?></b><small><?= $pct($totD['defeito'], $totD['total']) ?> dos testados</small></div>
+    <div class="kpi"><span>Descarte</span><b class="er"><?= $totD['descarte'] ?></b><small><?= $pct($totD['descarte'], $totD['total']) ?> dos testados</small></div>
+  </div>
+
+  <h2 style="margin:20px 0 10px">Por tipo de equipamento</h2>
+  <div class="rd-tipos">
+  <?php foreach (REC_TIPOS + ['' => 'Sem tipo'] as $tk => $tn): $c = $dd['tipo'][$tk];
+    if ($tk === '' && !$c['total']) continue; ?>
+    <div class="card rd-tipo">
+      <h3><?= h($tn) ?> <span><?= $c['total'] ?> testado<?= $c['total'] === 1 ? '' : 's' ?></span></h3>
+      <div class="rd-barra" role="img" aria-label="<?= h("$tn: {$c['ok']} funcionando, {$c['defeito']} com defeito, {$c['descarte']} descarte") ?>">
+        <?php if ($c['total']): foreach (['ok' => 'rd-ok', 'defeito' => 'rd-def', 'descarte' => 'rd-des'] as $rk => $cl): if ($c[$rk]): ?><i class="<?= $cl ?>" style="width:<?= round($c[$rk] * 100 / $c['total'], 2) ?>%"></i><?php endif; endforeach; endif ?>
+      </div>
+      <div class="rd-leg">
+        <div><span><i class="rd-ok"></i>Funcionando</span><b><?= $c['ok'] ?> <span class="small"><?= $pct($c['ok'], $c['total']) ?></span></b></div>
+        <div><span><i class="rd-def"></i>Com defeito</span><b><?= $c['defeito'] ?> <span class="small"><?= $pct($c['defeito'], $c['total']) ?></span></b></div>
+        <div><span><i class="rd-des"></i>Descarte</span><b><?= $c['descarte'] ?> <span class="small"><?= $pct($c['descarte'], $c['total']) ?></span></b></div>
+      </div>
+      <?php if ($tk === ''): ?><p class="small" style="margin:8px 0 0">Modelos sem tipo marcado. <a href="<?= $linkD ?>#tipos">Marcar agora</a></p><?php endif ?>
+    </div>
+  <?php endforeach ?>
+  </div>
+
+  <?php if ($dd['modelo']): ?>
+  <h2 style="margin:20px 0 10px">Por modelo</h2>
+  <div class="card tw"><table class="rec rd">
+    <thead><tr><th>Modelo</th><th>Tipo</th><th class="n">Funcionando</th><th class="n">Com defeito</th><th class="n">Descarte</th><th class="n">Total</th><th class="n">% funcionando</th></tr></thead>
+    <?php foreach ($dd['modelo'] as $m => $c): ?>
+      <tr><td><?= h($m) ?></td><td><?= $c['tipo'] !== '' ? h(REC_TIPOS[$c['tipo']]) : '<span class="pill q">sem tipo</span>' ?></td>
+        <td class="n"><?= $c['ok'] ?></td><td class="n"><?= $c['defeito'] ?></td><td class="n"><?= $c['descarte'] ?></td><td class="n"><b><?= $c['total'] ?></b></td><td class="n"><?= $pct($c['ok'], $c['total']) ?></td></tr>
+    <?php endforeach ?>
+  </table></div>
+  <?php endif ?>
+
+  <?php if ($dd['ruins']): ?>
+  <h2 style="margin:20px 0 10px">Com defeito e descarte <span class="small"><?= count($dd['ruins']) ?> no período</span></h2>
+  <div class="card tw"><table class="rec rd">
+    <thead><tr><th>Testado em</th><th>Resultado</th><th>Tipo</th><th>Modelo</th><th>MAC</th><th>Defeito / observação</th><th>Cliente</th><th>O.S</th><th>Quem testou</th></tr></thead>
+    <?php foreach ($dd['ruins'] as $x): ?>
+      <tr><td><?= h(rec_dt($x['testado_em'])) ?></td><td><span class="pill <?= $x['r'] === 'descarte' ? 'er' : 'q' ?>"><?= h(REC_TESTE_RES[$x['r']]) ?></span></td>
+        <td><?= $x['tipo'] !== '' ? h(REC_TIPOS[$x['tipo']]) : '<span class="small">sem tipo</span>' ?></td><td><?= h($x['modelo'] ?: 'sem modelo') ?></td><td><span class="mac"><?= h($x['mac']) ?></span></td>
+        <td><?= h($x['obs'] ?: '—') ?></td><td><?= h($x['cliente']) ?></td><td><?= h($x['os'] ?: '—') ?></td><td><?= h($x['testado_nome']) ?></td></tr>
+    <?php endforeach ?>
+  </table></div>
+  <?php endif ?>
+
+  <?php if (!$totD['total']): ?><div class="card small" style="margin-top:12px">Nenhum equipamento testado de <?= h($dtD($deD)) ?> até <?= h($dtD($ateD)) ?>. Os testes são feitos em Recolhimento → Teste de equipamentos.</div><?php endif ?>
+
+  <h2 id="tipos" style="margin:24px 0 10px">Tipo de cada modelo <?= $nSemTipoD ? '<span class="pill q">' . $nSemTipoD . ' sem tipo</span>' : '' ?></h2>
+  <?php if ($todosModD): ?>
+  <form method="post" action="<?= $linkD ?>#tipos" class="card">
+    <?= csrf_campo() ?>
+    <p class="small" style="margin-top:0">Marque uma vez se cada modelo é ONU, Roteador ou ONT: vale para todos os equipamentos daquele modelo, inclusive os já testados. Os que estão em amarelo ainda não foram salvos: o sistema deu um palpite pelo nome; confira e clique em Salvar.</p>
+    <div class="tw"><table class="rec rd">
+      <thead><tr><th>Modelo</th><th>Tipo</th></tr></thead>
+      <?php foreach ($todosModD as $m => $t): $pal = $t === '' ? rec_tipo_palpite($m) : ''; ?>
+        <tr class="<?= $t === '' ? 'sug' : '' ?>"><td><?= h($m) ?></td>
+          <td><select name="tipo[<?= h($m) ?>]" aria-label="Tipo do modelo <?= h($m) ?>"><option value="">sem tipo</option><?php foreach (REC_TIPOS as $tk => $tn): ?><option value="<?= $tk ?>" <?= ($t ?: $pal) === $tk ? 'selected' : '' ?>><?= h($tn) ?></option><?php endforeach ?></select>
+          <?= $pal !== '' ? ' <span class="small">palpite</span>' : '' ?></td></tr>
+      <?php endforeach ?>
+    </table></div>
+    <div class="row" style="margin-top:10px"><button class="pri" name="acao" value="rec_tipos_salvar">Salvar tipos</button></div>
+  </form>
+  <?php else: ?><div class="card small">Nenhum modelo de equipamento cadastrado ainda. Os modelos aparecem aqui quando o financeiro preenche as O.S de recolhimento.</div><?php endif ?>
 
 <?php elseif ($p === 'rec_comissao'):
     $mesesR = rec_meses();
