@@ -41,6 +41,18 @@ audit_tabela();
 
 const PAINEL_INATIVO_MAX = 8 * 3600; // sai sozinho depois de 8 horas sem uso
 
+// O PHP do Debian apaga as sessões com mais de 24 min sem uso (session.gc_maxlifetime = 1440, limpeza pelo cron
+// em /var/lib/php/sessions), o que derrubava o login bem antes das 8 horas. Por isso as sessões do painel ficam numa
+// pasta própria, ao lado do banco, onde a limpeza do Debian não mexe, e só são apagadas depois de 8 horas paradas.
+$pastaSessoes = dirname((string)config()['banco']) . '/sessoes';
+if (!is_dir($pastaSessoes)) @mkdir($pastaSessoes, 0700, true);
+if (is_dir($pastaSessoes) && is_writable($pastaSessoes)) {
+    ini_set('session.save_path', $pastaSessoes);
+    ini_set('session.gc_probability', '1');
+    ini_set('session.gc_divisor', '100');
+}
+ini_set('session.gc_maxlifetime', (string)PAINEL_INATIVO_MAX);
+
 session_name('painel_app');
 session_start(['cookie_httponly' => true, 'cookie_secure' => conexao_https(), 'cookie_samesite' => 'Strict', 'use_strict_mode' => true]);
 header('X-Frame-Options: DENY');
