@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/base.php';
 require_once __DIR__ . '/comissoes.php';
+require_once __DIR__ . '/metas_comissao.php';
 
 function dash_tabela(): void
 {
@@ -24,6 +25,7 @@ function dash_tabela(): void
         PRIMARY KEY (vendedor_id, mes)
     )
     SQL);
+    metas_com_tabela(); // percentuais da comissão por meta e comissão do supervisor
     // supervisor: vendedor cuja meta e resultado são a soma dos outros vendedores (definido em Configurações)
     $colsV = array_column(db()->query('PRAGMA table_info(vendedores)')->fetchAll(), 'name');
     if (!in_array('supervisor', $colsV, true)) {
@@ -77,19 +79,13 @@ function dash_numeros(string $de, string $ate, ?int $ateDia = null): array
     return $out;
 }
 
-/** Metas de um mês: [vendedor_id => ['v' => int|null, 'u' => int|null]] */
+/**
+ * Metas de um mês (supervisor incluído): [vendedor_id => ['v', 'u', 'pv_ok', 'pv_nao', 'pu_ok', 'pu_nao', 'auto']].
+ * A partir de META_REGRAS_DESDE, quem não tem nada salvo vem com a regra padrão ('auto' => true).
+ */
 function dash_metas(string $mes): array
 {
-    $q = db()->prepare('SELECT vendedor_id, meta_vendas, meta_upgrades FROM metas WHERE mes = ?');
-    $q->execute([$mes]);
-    $out = [];
-    foreach ($q as $r) {
-        $out[(int)$r['vendedor_id']] = [
-            'v' => $r['meta_vendas'] === null ? null : (int)$r['meta_vendas'],
-            'u' => $r['meta_upgrades'] === null ? null : (int)$r['meta_upgrades'],
-        ];
-    }
-    return $out;
+    return metas_efetivas($mes);
 }
 
 /** Metas de vários meses (para a linha de meta no gráfico): [mes => [vendedor_id => ['v'=>, 'u'=>]]] */
@@ -107,13 +103,19 @@ function dash_metas_periodo(string $de, string $ate): array
     return $out;
 }
 
-/** Grava as metas do mês. $linhas = [vendedor_id => ['v' => '12', 'u' => '']]; vazio = sem meta. */
+/**
+ * Grava as metas do mês. $linhas = [vendedor_id => ['v' => '12', 'u' => '', 'pv_ok' => '8', 'pv_nao' => '5', 'pu_ok' => '', 'pu_nao' => '']].
+ * Antes de META_REGRAS_DESDE, tudo vazio = sem meta (apaga a linha). Depois, a linha vazia fica salva
+ * (assim "sem meta" não volta para a regra padrão).
+ */
 function dash_metas_salvar(string $mes, array $linhas, string $por): int
 {
     if (!preg_match('/^\d{4}-\d{2}$/', $mes)) throw new RuntimeException('Mês inválido.');
+    metas_com_tabela();
     $n = 0;
-    $ins = db()->prepare("INSERT INTO metas (vendedor_id, mes, meta_vendas, meta_upgrades, por) VALUES (?, ?, ?, ?, ?)
+    $ins = db()->prepare("INSERT INTO metas (vendedor_id, mes, meta_vendas, meta_upgrades, pct_v_ok, pct_v_nao, pct_u_ok, pct_u_nao, por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(vendedor_id, mes) DO UPDATE SET meta_vendas = excluded.meta_vendas, meta_upgrades = excluded.meta_upgrades,
+        pct_v_ok = excluded.pct_v_ok, pct_v_nao = excluded.pct_v_nao, pct_u_ok = excluded.pct_u_ok, pct_u_nao = excluded.pct_u_nao,
         por = excluded.por, atualizado_em = datetime('now','localtime')");
     $num = function ($x): ?int {
         $x = trim((string)$x);
@@ -121,19 +123,26 @@ function dash_metas_salvar(string $mes, array $linhas, string $por): int
         if (!ctype_digit($x) || (int)$x > 100000) throw new RuntimeException('Meta precisa ser um número inteiro.');
         return (int)$x;
     };
+    $pct = function ($x): ?float {
+        $x = str_replace(',', '.', trim(str_replace('%', '', (string)$x)));
+        if ($x === '') return null;
+        if (!is_numeric($x) || (float)$x < 0 || (float)$x > 100) throw new RuntimeException('Percentual precisa ser um número de 0 a 100.');
+        return round((float)$x, 2);
+    };
     $existe = db()->prepare('SELECT 1 FROM vendedores WHERE id = ?');
     $del = db()->prepare('DELETE FROM metas WHERE vendedor_id = ? AND mes = ?');
     foreach ($linhas as $vid => $l) {
         $existe->execute([(int)$vid]);
         if (!$existe->fetchColumn() || !is_array($l)) continue;
-        [$mv, $mu] = [$num($l['v'] ?? ''), $num($l['u'] ?? '')];
-        if ($mv === null && $mu === null) {
+        $vals = [$num($l['v'] ?? ''), $num($l['u'] ?? ''), $pct($l['pv_ok'] ?? ''), $pct($l['pv_nao'] ?? ''), $pct($l['pu_ok'] ?? ''), $pct($l['pu_nao'] ?? '')];
+        if (!metas_valem($mes) && $vals === [null, null, null, null, null, null]) {
             $del->execute([(int)$vid, $mes]); // sem meta: não guarda linha vazia (assim "copiar" ainda funciona)
             continue;
         }
-        $ins->execute([(int)$vid, $mes, $mv, $mu, $por]);
+        $ins->execute([(int)$vid, $mes, ...$vals, $por]);
         $n++;
     }
+    metas_comissao_mes($mes, true);
     return $n;
 }
 
@@ -141,8 +150,8 @@ function dash_metas_salvar(string $mes, array $linhas, string $por): int
 function dash_metas_copiar(string $mes, string $por): int
 {
     if (!preg_match('/^\d{4}-\d{2}$/', $mes)) throw new RuntimeException('Mês inválido.');
-    $q = db()->prepare("INSERT OR IGNORE INTO metas (vendedor_id, mes, meta_vendas, meta_upgrades, por)
-        SELECT vendedor_id, ?, meta_vendas, meta_upgrades, ? FROM metas WHERE mes = ?");
+    $q = db()->prepare("INSERT OR IGNORE INTO metas (vendedor_id, mes, meta_vendas, meta_upgrades, pct_v_ok, pct_v_nao, pct_u_ok, pct_u_nao, por)
+        SELECT vendedor_id, ?, meta_vendas, meta_upgrades, pct_v_ok, pct_v_nao, pct_u_ok, pct_u_nao, ? FROM metas WHERE mes = ?");
     $q->execute([$mes, $por, mes_soma($mes, -1)]);
     return $q->rowCount();
 }

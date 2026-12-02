@@ -96,6 +96,14 @@ Aba **Dashboard** do painel, para o gestor admin e para quem o admin liberar em 
 - Gráfico dos últimos 6 meses por vendedor (vendas, upgrades ou total), ou de um vendedor só, com a linha da meta.
 - **Metas**: meta de vendas e de upgrades por vendedor e por mês (tabela `metas`, criada sozinha), com barra de progresso
   e o ritmo esperado pelo dia do mês. "Copiar metas do mês anterior" preenche só quem ainda não tem meta.
+- **Metas que definem a comissão (a partir de jan/2027)**: o mês vai do dia 1 ao último dia. Cada um tem meta de vendas
+  (venda nova + 2º ponto) e de upgrades e dois percentuais: "bateu" e "não bateu". Vendas: % do valor do plano, só com o cliente
+  pagando; upgrade: % do valor que subiu. O supervisor tem a meta da equipe e ganha sobre a soma das vendas e upgrades pagos
+  da equipe. As regras padrão (`META_REGRAS` em `server/lib/metas_comissao.php`: Nichole e Hellen 40 vendas 8%/5% e
+  20 upgrades 50%/25%; Lucas 30 vendas 7,5%/5%, sem meta de upgrade; supervisor 110 vendas 7,5%/5% e 40 upgrades 50%/25%)
+  já vêm preenchidas; o admin muda e salva por vendedor e por mês (dá para abrir o mês seguinte na Dashboard).
+  Em Comissões, o valor de cada venda vem calculado enquanto ninguém digitar outro (depois de paga fica fixo), e há o
+  quadro "Comissão do supervisor" com o mês em que foi paga (entra em Recibos).
 
 **Supervisor** (Configurações → Supervisor da equipe): um vendedor marcado como supervisor não tem meta própria.
 A meta e o resultado dele são a soma de todos os outros vendedores; ele sai do ranking e aparece na linha de total.
