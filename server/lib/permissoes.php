@@ -42,6 +42,10 @@ const PERM_ARVORE = [
         'cred.lanc' => ['Lançar, corrigir e excluir abatimentos', []],
         'cred.cad' => ['Cadastrar e corrigir o crédito (o que foi vendido, para quem, valor)', []],
     ]],
+    'forn' => ['Fornecedores', [
+        'forn.ver' => ['Ver os fornecedores (empresa, no que é bom de preço, vendedor e telefone)', []],
+        'forn.cad' => ['Cadastrar, corrigir e excluir fornecedores', []],
+    ]],
     'dre' => ['DRE e despesas', [
         'dre.ver' => ['Ver a DRE, as despesas altas e o "E se...?" (mostra todo o dinheiro da empresa)', []],
         'dre.cfg' => ['Puxar do IXC, ligar contas, metas e marcar mês conferido', []],
