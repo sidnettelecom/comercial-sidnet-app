@@ -112,7 +112,7 @@ Todo gestor troca a própria senha em **Trocar minha senha** (embaixo do menu).
 
 ## Fornecedores (painel)
 
-Menu **Fornecedores**: agenda de quem vende para a Sidnet. Cada fornecedor tem o nome da empresa, o segmento, no que é bom de preço (principais materiais), o nome do vendedor, o telefone e uma observação. Dá para procurar por qualquer palavra (empresa, material, vendedor) e filtrar pelo segmento. No celular, os botões **Ligar** e **WhatsApp** abrem direto o contato. Não lê nem grava nada no IXC (tabela `fornecedores`).
+Menu **Fornecedores**: agenda de quem vende para a Sidnet. Cada fornecedor tem o nome da empresa, o segmento, no que é bom de preço (principais materiais), o nome do vendedor, o telefone, o e-mail de contato da empresa e uma observação. Dá para procurar por qualquer palavra (empresa, material, vendedor) e filtrar pelo segmento. No celular, os botões **Ligar**, **WhatsApp** e **E-mail** abrem direto o contato. Não lê nem grava nada no IXC (tabela `fornecedores`).
 Permissões: "Ver os fornecedores" e "Cadastrar, corrigir e excluir fornecedores". Até o admin liberar, só ele vê.
 
 ## Consultar CPF (já foi cliente?)
