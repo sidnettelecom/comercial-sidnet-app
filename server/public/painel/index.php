@@ -1214,6 +1214,8 @@ th{background:transparent}tr:hover td{background:color-mix(in srgb,var(--brand) 
 @media (prefers-color-scheme:dark){.com .lg.mes2{background:#172a46}.com .lg.paga{background:#12321f}.com .lg.atrasou{background:#2b2f36}.com .lg.apagar{background:#3a3210}.com .lg.naopagou{background:#3b2412}}
 /* PLANILHA-TEMP */ .pl table{min-width:1150px}.pl select{min-width:140px}.pl input.obs{width:180px}
 .com tr.apagar td{background:#fef9c3}
+.com tr.duplicada td{background:#7f1d1d;color:#fff}.com tr.duplicada td .small,.com tr.duplicada td b{color:#fff}.com .lg.duplicada{background:#7f1d1d;color:#fff}
+.com .dup{display:block;margin-top:4px;font-size:12px;line-height:1.35}.com .dup label{display:inline-flex;gap:4px;align-items:center;margin-top:2px;font-weight:600;cursor:pointer}
 @media (prefers-color-scheme:dark){.com tr.apagar td{background:#3a3210}}
 .com .salvar{position:sticky;bottom:0;display:flex;gap:12px;justify-content:flex-end;align-items:center;padding:12px 0 2px;background:var(--surface)}
 tr.soma td{font-weight:700;border-top:2px solid var(--line)}
@@ -1860,7 +1862,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     $meses = comissoes_meses();
     $mesAtual = date('Y-m');
     $mes = preg_match('/^\d{4}-\d{2}$/', (string)($_GET['mes'] ?? '')) ? $_GET['mes'] : (array_key_first($meses) ?? $mesAtual);
-    if (!isset($meses[$mes])) $meses[$mes] = ['n' => 0, 'abertas' => 0];
+    if (!isset($meses[$mes])) $meses[$mes] = ['n' => 0, 'abertas' => 0, 'dup' => 0];
     krsort($meses);
     $filtro = ['vend' => (int)($_GET['vend'] ?? 0), 'tipo' => (string)($_GET['tipo'] ?? ''), 'pagou' => (string)($_GET['pagou'] ?? ''), 'paga' => (string)($_GET['paga'] ?? '')];
     // todas as vendas do mês (com os outros filtros), separadas por vendedor para conferir um de cada vez
@@ -1887,7 +1889,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     <p class="small"><b>Automático do IXC</b> (a cada 30 minutos): ID do cliente, valor do plano (pelo plano de venda no IXC), vencimento do primeiro boleto depois da venda e "Cliente pagou" (Sim quando o boleto é recebido, Não quando vence em aberto). Instalação e roteador vêm do que o vendedor preencheu no app. No upgrade, o valor do plano é o novo valor informado pelo vendedor.<br>Cada comissão fica no mês da venda e é paga uma vez só. Quando o cliente pagar, marque "Cliente pagou: Sim"; quando você pagar o vendedor, escolha o mês em "Comissão paga em". O que ficar sem pagar continua aqui no mês da venda: volte nele para conferir.</p>
     <form method="get" class="row filtros"><input type="hidden" name="p" value="comissoes">
       <label for="cmes">Vendas de</label>
-      <select id="cmes" name="mes"><?php foreach ($meses as $m => $i): ?><option value="<?= h($m) ?>" <?= $m === $mes ? 'selected' : '' ?>><?= h(mes_nome($m)) ?> · <?= $i['abertas'] ? $i['abertas'] . ' em aberto' : 'tudo pago' ?></option><?php endforeach ?></select>
+      <select id="cmes" name="mes"><?php foreach ($meses as $m => $i): ?><option value="<?= h($m) ?>" <?= $m === $mes ? 'selected' : '' ?>><?= h(mes_nome($m)) ?> · <?= $i['abertas'] ? $i['abertas'] . ' em aberto' : 'tudo pago' ?><?= !empty($i['dup']) ? ' · ' . $i['dup'] . ' possível duplicada' . ($i['dup'] > 1 ? 's' : '') : '' ?></option><?php endforeach ?></select>
       <select name="vend" aria-label="Vendedor"><option value="">Todos os vendedores</option><?php foreach ($vendList as $vd): ?><option value="<?= (int)$vd['id'] ?>" <?= $filtro['vend'] === (int)$vd['id'] ? 'selected' : '' ?>><?= h($vd['nome']) ?></option><?php endforeach ?></select>
       <select name="tipo" aria-label="Tipo"><option value="">Todos os tipos</option><?php foreach (COMISSAO_TIPOS as $k => $t): ?><option value="<?= $k ?>" <?= $filtro['tipo'] === $k ? 'selected' : '' ?>><?= $t ?></option><?php endforeach ?></select>
       <select name="pagou" aria-label="Cliente pagou"><option value="">Cliente pagou: todos</option><option value="S" <?= $filtro['pagou'] === 'S' ? 'selected' : '' ?>>Cliente pagou</option><option value="N" <?= $filtro['pagou'] === 'N' ? 'selected' : '' ?>>Cliente não pagou</option><option value="V" <?= $filtro['pagou'] === 'V' ? 'selected' : '' ?>>A vencer</option></select>
@@ -1906,7 +1908,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
         <td class="n">R$ <?= brl(number_format($t['paga'], 2, '.', '')) ?></td>
         <td class="n">R$ <?= brl(number_format($t['apagar'], 2, '.', '')) ?></td>
         <td class="n">R$ <?= brl(number_format($t['espera'], 2, '.', '')) ?></td>
-        <td class="small"><?= $t['abertas'] ? $t['abertas'] . ' em aberto' : 'tudo pago' ?><?= $t['semvalor'] ? ' · ' . $t['semvalor'] . ' sem valor' : '' ?></td>
+        <td class="small"><?= $t['abertas'] ? $t['abertas'] . ' em aberto' : 'tudo pago' ?><?= $t['semvalor'] ? ' · ' . $t['semvalor'] . ' sem valor' : '' ?><?= $t['dup'] ? ' · <b style="color:#991b1b">' . $t['dup'] . ' possível duplicada' . ($t['dup'] > 1 ? 's' : '') . '</b>' : '' ?></td>
       </tr>
       <?php endforeach ?>
       <?php if (!$porVend): ?><tr><td colspan="9" class="small">Nenhuma venda nesse mês com esses filtros.</td></tr><?php endif ?>
@@ -1969,7 +1971,8 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
       <?php foreach ($doVend as $l): $k = 'c[' . (int)$l['id'] . ']'; $cls = $l['situacao']; ?>
       <tr class="<?= $cls ?>"<?= $cls !== '' ? ' title="' . h(COMISSAO_SITUACOES[$cls]) . '"' : '' ?>>
         <td><input name="<?= $k ?>[ixc_cliente]" value="<?= h($l['ixc_cliente']) ?>" size="7" inputmode="numeric" aria-label="ID do cliente no IXC"></td>
-        <td><b><?= h($l['nome']) ?></b><br><span class="small">venda <?= h(date('d/m', strtotime($l['recebido_em']))) ?> · <?= h($l['cpf']) ?></span></td>
+        <td><b><?= h($l['nome']) ?></b><br><span class="small">venda <?= h(date('d/m', strtotime($l['recebido_em']))) ?> · <?= h($l['cpf']) ?></span>
+          <?php if ($l['dup']): ?><span class="dup small">Mesmo cliente em: <?= h(implode(' · ', $l['dup'])) ?><br><label><input type="checkbox" name="<?= $k ?>[dup_ok]" value="1" <?= $l['dup_ok'] ? 'checked' : '' ?>> Conferido: não é duplicada</label></span><?php endif ?></td>
         <td><span class="tp tp-<?= h($l['tipo']) ?>"><?= h(COMISSAO_TIPOS[$l['tipo']] ?? $l['tipo']) ?></span></td>
         <td class="small"><?= h($l['plano']) ?></td>
         <td><span class="rs"><input name="<?= $k ?>[valor_plano]" value="<?= h(brl($l['valor_plano'])) ?>" size="6" inputmode="decimal" placeholder="0,00" aria-label="Valor mensal do plano"></span></td>

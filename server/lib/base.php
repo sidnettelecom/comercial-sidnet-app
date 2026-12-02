@@ -151,6 +151,10 @@ function criar_tabelas(PDO $pdo): void
         // dia em que o cliente pagou o boleto da comissão (AAAA-MM-DD, vem do IXC; '-' = o IXC não informou)
         $pdo->exec("ALTER TABLE comissoes ADD COLUMN cliente_pagou_em TEXT NOT NULL DEFAULT ''");
     }
+    if (!in_array('dup_ok', $colsC, true)) {
+        // '1' = o admin conferiu e a venda NÃO é duplicada (a linha deixa de ficar vermelha em Comissões)
+        $pdo->exec("ALTER TABLE comissoes ADD COLUMN dup_ok TEXT NOT NULL DEFAULT ''");
+    }
     $colsD = array_column($pdo->query('PRAGMA table_info(vendedores)')->fetchAll(), 'name');
     if (!in_array('ixc_vendedor_id', $colsD, true)) {
         $pdo->exec("ALTER TABLE vendedores ADD COLUMN ixc_vendedor_id TEXT NOT NULL DEFAULT ''");

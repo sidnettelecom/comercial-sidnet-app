@@ -17,6 +17,7 @@ const COMISSAO_TIPOS = ['venda' => 'Venda', 'upgrade' => 'Upgrade', 'segundo' =>
  * (amarelo, verde quando a comissão é paga); pagou em dezembro = azul; pagou em janeiro ou depois = cinza.
  */
 const COMISSAO_SITUACOES = [
+    'duplicada' => 'Possível duplicada: o mesmo cliente (ID do IXC ou CPF) aparece em outra venda',
     'atrasou' => 'Cliente pagou no 3º mês depois da venda ou depois',
     'mes2' => 'Cliente pagou no 2º mês depois da venda',
     'paga' => 'Comissão paga',
@@ -61,7 +62,14 @@ function comissoes_meses(): array
             WHERE v.status <> 'descartada' AND v.tipo IN ('venda','upgrade','segundo')
             GROUP BY mes ORDER BY mes DESC";
     $out = [];
-    foreach (db()->query($sql) as $r) $out[$r['mes']] = ['n' => (int)$r['n'], 'abertas' => (int)$r['abertas']];
+    foreach (db()->query($sql) as $r) $out[$r['mes']] = ['n' => (int)$r['n'], 'abertas' => (int)$r['abertas'], 'dup' => 0];
+    // quantas possíveis duplicadas (ainda não conferidas) em cada mês, para achar as que caíram em meses antigos
+    $dups = comissoes_duplicadas();
+    if ($dups) {
+        $q = db()->query("SELECT v.id, strftime('%Y-%m', v.recebido_em, 'localtime') AS mes, COALESCE(c.dup_ok, '') AS ok
+            FROM vendas v LEFT JOIN comissoes c ON c.venda_id = v.id WHERE v.id IN (" . implode(',', array_map('intval', array_keys($dups))) . ")");
+        foreach ($q as $r) if ($r['ok'] !== '1' && isset($out[$r['mes']])) $out[$r['mes']]['dup']++;
+    }
     return $out;
 }
 
@@ -69,7 +77,7 @@ function comissoes_meses(): array
 function comissoes_do_mes(string $mes, array $filtro = []): array
 {
     $sql = "SELECT v.id, v.tipo, v.nome, v.dados, v.status, v.crm_id, v.ixc_passos, v.recebido_em, v.vendedor_id, d.nome AS vendedor,
-                   c.venda_id AS tem, c.ixc_cliente, c.vencimento, c.instalacao, c.roteador, c.valor, c.valor_plano, c.venc_previsto, c.cliente_pagou, c.pago_em, c.obs, c.cliente_pagou_em
+                   c.venda_id AS tem, c.ixc_cliente, c.vencimento, c.instalacao, c.roteador, c.valor, c.valor_plano, c.venc_previsto, c.cliente_pagou, c.pago_em, c.obs, c.cliente_pagou_em, c.dup_ok
             FROM vendas v JOIN vendedores d ON d.id = v.vendedor_id LEFT JOIN comissoes c ON c.venda_id = v.id
             WHERE v.status <> 'descartada' AND v.tipo IN ('venda','upgrade','segundo')
               AND strftime('%Y-%m', v.recebido_em, 'localtime') = ?";
@@ -80,6 +88,7 @@ function comissoes_do_mes(string $mes, array $filtro = []): array
     $q = db()->prepare($sql);
     $q->execute($args);
     $precos = comissoes_precos_planos();
+    $dups = comissoes_duplicadas();
     // a partir de jan/2027: comissão calculada pela meta do mês enquanto ninguém digitar outro valor
     $metasCom = metas_valem($mes) ? metas_comissao_mes($mes) : null;
     $out = [];
@@ -121,7 +130,56 @@ function comissoes_do_mes(string $mes, array $filtro = []): array
         if (!empty($filtro['pagou']) && !($filtro['pagou'] === 'S' ? $pagou === 'S' : ($filtro['pagou'] === 'N' ? $pagou === 'N' : $pagou === ''))) continue;
         if (!empty($filtro['paga']) && ($filtro['paga'] === 'sim') !== ($r['pago_em'] !== '')) continue;
         $r['situacao'] = comissao_situacao($r, $mes);
+        $r['dup'] = $dups[(int)$r['id']] ?? [];
+        $r['dup_ok'] = (string)($r['dup_ok'] ?? '') === '1';
+        if ($r['dup'] && !$r['dup_ok']) $r['situacao'] = 'duplicada';
         $out[] = $r;
+    }
+    return $out;
+}
+
+/**
+ * Vendas que podem estar duplicadas: o mesmo cliente (ID do IXC ou CPF) em outra venda do portal
+ * (qualquer vendedor, tipo ou mês) ou na aba temporária "Comissões planilha".
+ * Devolve [venda_id => ['#59 Venda de NICHOLE em 24/11/2026', ...]].
+ */
+function comissoes_duplicadas(): array
+{
+    $sql = "SELECT v.id, v.tipo, v.dados, v.ixc_passos, v.crm_id, v.recebido_em, d.nome AS vendedor, c.ixc_cliente
+            FROM vendas v JOIN vendedores d ON d.id = v.vendedor_id LEFT JOIN comissoes c ON c.venda_id = v.id
+            WHERE v.status <> 'descartada' AND v.tipo IN ('venda','upgrade','segundo')";
+    $chaves = $porChave = [];
+    foreach (db()->query($sql) as $v) {
+        $dados = json_decode((string)$v['dados'], true) ?: [];
+        $passos = json_decode((string)$v['ixc_passos'], true) ?: [];
+        $ixc = (string)($v['ixc_cliente'] ?? '');
+        if ($ixc === '') $ixc = (string)($passos['prospect'] ?? '') ?: so_digitos((string)($dados['ixcCliente'] ?? ''));
+        if ($ixc === '' && preg_match('/cliente IXC #(\d+)/', (string)$v['crm_id'], $m)) $ixc = $m[1];
+        $cpf = so_digitos((string)($dados['cpf'] ?? ''));
+        $k = [];
+        if ($ixc !== '') $k[] = 'ixc' . $ixc;
+        if (strlen($cpf) >= 11) $k[] = 'cpf' . $cpf;
+        $id = (int)$v['id'];
+        $chaves[$id] = $k;
+        $txt = '#' . $id . ' ' . (COMISSAO_TIPOS[$v['tipo']] ?? $v['tipo']) . ' de ' . $v['vendedor'] . ' em ' . date('d/m/Y', strtotime((string)$v['recebido_em']));
+        foreach ($k as $c) $porChave[$c][$id] = $txt;
+    }
+    $aba = [];
+    $tem = db()->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'comissoes_planilha'")->fetchColumn();
+    if ($tem) {
+        foreach (db()->query("SELECT tipo, vendedor, ixc_cliente, pago_em FROM comissoes_planilha WHERE ixc_cliente <> ''") as $p) {
+            $aba['ixc' . $p['ixc_cliente']][] = 'aba Comissões planilha: ' . ($p['tipo'] === 'upgrade' ? 'Upgrade' : 'Venda') . ' de ' . $p['vendedor']
+                . ($p['pago_em'] !== '' ? ' (comissão paga em ' . mes_nome((string)$p['pago_em']) . ')' : '');
+        }
+    }
+    $out = [];
+    foreach ($chaves as $id => $ks) {
+        $l = [];
+        foreach ($ks as $c) {
+            foreach ($porChave[$c] ?? [] as $outro => $txt) if ($outro !== $id) $l[$outro] = $txt;
+            foreach ($aba[$c] ?? [] as $txt) $l[$txt] = $txt;
+        }
+        if ($l) $out[$id] = array_values($l);
     }
     return $out;
 }
@@ -147,8 +205,9 @@ function comissao_situacao(array $l, string $mesVenda): string
 /** Somas de uma lista de comissões: total, já paga, a pagar (cliente pagou), esperando o cliente. */
 function comissoes_totais(array $linhas): array
 {
-    $t = ['n' => count($linhas), 'total' => 0.0, 'paga' => 0.0, 'apagar' => 0.0, 'espera' => 0.0, 'semvalor' => 0, 'abertas' => 0];
+    $t = ['n' => count($linhas), 'total' => 0.0, 'paga' => 0.0, 'apagar' => 0.0, 'espera' => 0.0, 'semvalor' => 0, 'abertas' => 0, 'dup' => 0];
     foreach ($linhas as $l) {
+        if (($l['situacao'] ?? '') === 'duplicada') $t['dup']++;
         $v = (float)$l['valor'];
         $t['total'] += $v;
         if ($l['valor'] === '') $t['semvalor']++;
@@ -210,13 +269,13 @@ function comissoes_precos_planos(): array
 /** Grava as linhas editadas. $linhas = [venda_id => [campo => valor]] */
 function comissoes_salvar(array $linhas, string $quem): int
 {
-    $up = db()->prepare("INSERT INTO comissoes (venda_id, ixc_cliente, vencimento, instalacao, roteador, valor, valor_plano, cliente_pagou, pago_em, obs, cliente_pagou_em, atualizado_em, por)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
+    $up = db()->prepare("INSERT INTO comissoes (venda_id, ixc_cliente, vencimento, instalacao, roteador, valor, valor_plano, cliente_pagou, pago_em, obs, cliente_pagou_em, dup_ok, atualizado_em, por)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
         ON CONFLICT(venda_id) DO UPDATE SET ixc_cliente=CASE WHEN excluded.ixc_cliente = '' THEN comissoes.ixc_cliente ELSE excluded.ixc_cliente END,
             vencimento=CASE WHEN excluded.vencimento = '' THEN comissoes.vencimento ELSE excluded.vencimento END, instalacao=excluded.instalacao,
             roteador=excluded.roteador, valor=excluded.valor, valor_plano=excluded.valor_plano, cliente_pagou=excluded.cliente_pagou, pago_em=excluded.pago_em, obs=excluded.obs,
             cliente_pagou_em=CASE WHEN excluded.cliente_pagou <> 'S' THEN '' WHEN excluded.cliente_pagou_em = '' THEN comissoes.cliente_pagou_em ELSE excluded.cliente_pagou_em END,
-            atualizado_em=excluded.atualizado_em, por=excluded.por");
+            dup_ok=excluded.dup_ok, atualizado_em=excluded.atualizado_em, por=excluded.por");
     $mesVenda = db()->prepare("SELECT strftime('%Y-%m', recebido_em, 'localtime') FROM vendas WHERE id = ?");
     $n = 0;
     foreach ($linhas as $id => $c) {
@@ -237,7 +296,7 @@ function comissoes_salvar(array $linhas, string $quem): int
         if ($pagouEm !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $pagouEm)) $pagouEm = '';
         $up->execute([(int)$id, mb_substr(so_digitos((string)($c['ixc_cliente'] ?? '')), 0, 12), $venc,
             dinheiro((string)($c['instalacao'] ?? '')), dinheiro((string)($c['roteador'] ?? '')), $valor,
-            dinheiro((string)($c['valor_plano'] ?? '')), $pagou, $pago, mb_substr(trim((string)($c['obs'] ?? '')), 0, 300), $pagouEm, $quem]);
+            dinheiro((string)($c['valor_plano'] ?? '')), $pagou, $pago, mb_substr(trim((string)($c['obs'] ?? '')), 0, 300), $pagouEm, !empty($c['dup_ok']) ? '1' : '', $quem]);
         $n++;
     }
     return $n;
