@@ -1205,13 +1205,13 @@ th{background:transparent}tr:hover td{background:color-mix(in srgb,var(--brand) 
 .mes table.det{margin:6px 0 14px;font-size:13px;min-width:640px}.mes table.det td,.mes table.det th{padding:7px 8px}
 .mes-t{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 @media (max-width:900px){.mes-h{display:none}.mes-l{grid-template-columns:1fr 1fr;row-gap:4px}.mes-l>.quem,.mes-t>span:first-child{grid-column:1/-1}.mes-l>span[data-r]{text-align:left;font-size:13px}.mes-l>span[data-r]::before{content:attr(data-r) ": ";color:var(--muted)}}
-.com tr.paga td{background:#dcfce7}.com tr.parcial td{background:#dbeafe}.com tr.atrasou td{background:#e5e7eb}.com tr.naopagou td{background:#ffedd5}
+.com tr.paga td{background:#dcfce7}.com tr.mes2 td{background:#dbeafe}.com tr.atrasou td{background:#e5e7eb}.com tr.naopagou td{background:#ffedd5}
 .com tr.naopagou td b,.com tr.naopagou td.small,.com tr.naopagou td .small,.com tr.naopagou td input:not([type=date]){text-decoration:line-through;text-decoration-color:#c2410c}
-@media (prefers-color-scheme:dark){.com tr.paga td{background:#12321f}.com tr.parcial td{background:#172a46}.com tr.atrasou td{background:#2b2f36}.com tr.naopagou td{background:#3b2412}}
-.com label.sub:has(input:disabled){display:none}.com label.sub{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px;color:var(--muted);white-space:nowrap}.com label.sub input[type=date]{width:128px;height:28px}.com label.sub .rs input{width:90px;height:28px}.com label.sub select{height:28px}
+@media (prefers-color-scheme:dark){.com tr.paga td{background:#12321f}.com tr.mes2 td{background:#172a46}.com tr.atrasou td{background:#2b2f36}.com tr.naopagou td{background:#3b2412}}
+.com label.sub:has(input:disabled){display:none}.com label.sub{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px;color:var(--muted);white-space:nowrap}.com label.sub input[type=date]{width:128px;height:28px}
 .com .legenda{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-bottom:10px}.com .lg{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--surface)}
-.com .lg.parcial{background:#dbeafe}.com .lg.paga{background:#dcfce7}.com .lg.atrasou{background:#e5e7eb}.com .lg.apagar{background:#fef9c3}.com .lg.naopagou{background:#ffedd5;text-decoration:line-through;text-decoration-color:#c2410c}
-@media (prefers-color-scheme:dark){.com .lg.parcial{background:#172a46}.com .lg.paga{background:#12321f}.com .lg.atrasou{background:#2b2f36}.com .lg.apagar{background:#3a3210}.com .lg.naopagou{background:#3b2412}}
+.com .lg.mes2{background:#dbeafe}.com .lg.paga{background:#dcfce7}.com .lg.atrasou{background:#e5e7eb}.com .lg.apagar{background:#fef9c3}.com .lg.naopagou{background:#ffedd5;text-decoration:line-through;text-decoration-color:#c2410c}
+@media (prefers-color-scheme:dark){.com .lg.mes2{background:#172a46}.com .lg.paga{background:#12321f}.com .lg.atrasou{background:#2b2f36}.com .lg.apagar{background:#3a3210}.com .lg.naopagou{background:#3b2412}}
 /* PLANILHA-TEMP */ .pl table{min-width:1150px}.pl select{min-width:140px}.pl input.obs{width:180px}
 .com tr.apagar td{background:#fef9c3}
 @media (prefers-color-scheme:dark){.com tr.apagar td{background:#3a3210}}
@@ -1980,12 +1980,8 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
           <?php if ($l['pct'] !== null): ?><br><span class="small" title="<?= $l['auto'] ? 'Calculado pela meta do mês. Muda sozinho se a meta mudar, até ser paga.' : 'Valor digitado. Pela meta seria R$ ' . h(brl($l['valor_auto'])) ?>"><?= h(pct_txt($l['pct'])) ?><?= $l['tipo'] === 'upgrade' ? ' do que subiu' : '' ?><?= $l['auto'] ? ' · meta' : ' · digitado' ?></span><?php endif ?></td>
         <?php $cpEm = preg_match('/^\d{4}-\d{2}-\d{2}$/', $l['cliente_pagou_em']) ? $l['cliente_pagou_em'] : ''; ?>
         <td><select name="<?= $k ?>[cliente_pagou]" aria-label="Cliente pagou"><option value="">A vencer</option><option value="S" <?= $l['cliente_pagou'] === 'S' ? 'selected' : '' ?>>Sim</option><option value="N" <?= $l['cliente_pagou'] === 'N' ? 'selected' : '' ?>>Não</option></select>
-          <label class="sub">pagou em <input type="date" class="pg-em" name="<?= $k ?>[cliente_pagou_em]" value="<?= h($cpEm) ?>" <?= $l['cliente_pagou'] === 'S' ? '' : 'disabled' ?> title="Dia em que o cliente pagou (vem do IXC). Do <?= COMISSAO_MESES_ATRASO ?>º mês depois da venda em diante a linha fica cinza." aria-label="Dia em que o cliente pagou"></label></td>
+          <label class="sub">pagou em <input type="date" class="pg-em" name="<?= $k ?>[cliente_pagou_em]" value="<?= h($cpEm) ?>" <?= $l['cliente_pagou'] === 'S' ? '' : 'disabled' ?> title="Dia em que o cliente pagou (vem do IXC). Pagou 2 meses depois da venda: azul; 3 meses ou mais: cinza." aria-label="Dia em que o cliente pagou"></label></td>
         <td><select name="<?= $k ?>[pago_em]" aria-label="Comissão paga em"><option value="">Não paga</option><?php foreach ($opMeses as $om): ?><option value="<?= $om ?>" <?= $l['pago_em'] === $om ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endforeach ?></select>
-          <label class="sub">pago <span class="rs"><input class="pg-v" name="<?= $k ?>[pago_valor]" value="<?= h(brl($l['pago_valor'])) ?>" inputmode="decimal" placeholder="tudo" <?= $l['pago_em'] === '' ? 'disabled' : '' ?> title="Pagou só uma parte? Digite quanto pagou. Em branco = pagou tudo." aria-label="Quanto da comissão foi pago"></span></label>
-          <?php if ($l['pago_valor'] !== '' && $l['pago_em'] !== ''): $faltaC = comissao_falta(['resto_em' => ''] + $l); ?>
-          <label class="sub">resto<?= $faltaC > 0 ? ' R$ ' . h(brl(number_format($faltaC, 2, '.', ''))) : '' ?> <select name="<?= $k ?>[resto_em]" aria-label="Resto da comissão pago em"><option value="">falta pagar</option><?php foreach ($opMeses as $om): if ($om < $l['pago_em']) continue; ?><option value="<?= $om ?>" <?= $l['resto_em'] === $om ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endforeach ?></select></label>
-          <?php endif ?>
           <input type="hidden" name="<?= $k ?>[obs]" value="<?= h($l['obs']) ?>"></td>
       </tr>
       <?php endforeach ?>

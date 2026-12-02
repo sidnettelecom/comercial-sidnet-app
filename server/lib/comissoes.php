@@ -3,7 +3,6 @@
  * Comissões dos vendedores (só o gestor admin vê).
  * Regra do ALEX: a comissão é paga uma vez só. Ela fica sempre no mês da venda;
  * quando é paga, marca-se o mês do pagamento ("paga em"). Nada passa para o mês seguinte.
- * Pagamento parcial: pago_valor = quanto foi pago em pago_em; o resto é marcado em resto_em.
  */
 declare(strict_types=1);
 
@@ -12,13 +11,15 @@ require_once __DIR__ . '/ixc.php'; // sem_acento
 require_once __DIR__ . '/metas_comissao.php'; // a partir de jan/2027 a comissão segue as metas do mês
 
 const COMISSAO_TIPOS = ['venda' => 'Venda', 'upgrade' => 'Upgrade', 'segundo' => '2º ponto'];
-/** Cliente que paga o boleto da comissão a partir deste mês depois da venda fica cinza na tela. */
-const COMISSAO_MESES_ATRASO = 3;
-/** Cor de cada linha das comissões, na ordem de prioridade (a primeira que valer ganha). */
+/**
+ * Cor de cada linha das comissões, na ordem de prioridade (a primeira que valer ganha).
+ * Pelo mês em que o cliente pagou, contando do mês da venda: venda em outubro, pagou em novembro = normal
+ * (amarelo, verde quando a comissão é paga); pagou em dezembro = azul; pagou em janeiro ou depois = cinza.
+ */
 const COMISSAO_SITUACOES = [
-    'parcial' => 'Comissão paga em parte (falta o resto)',
+    'atrasou' => 'Cliente pagou no 3º mês depois da venda ou depois',
+    'mes2' => 'Cliente pagou no 2º mês depois da venda',
     'paga' => 'Comissão paga',
-    'atrasou' => 'Cliente pagou no ' . COMISSAO_MESES_ATRASO . 'º mês depois da venda ou mais tarde',
     'apagar' => 'Cliente pagou (falta pagar a comissão)',
     'naopagou' => 'Cliente não pagou',
 ];
@@ -55,9 +56,7 @@ function brl(string $v): string
 function comissoes_meses(): array
 {
     $sql = "SELECT strftime('%Y-%m', v.recebido_em, 'localtime') AS mes, COUNT(*) AS n,
-                   SUM(CASE WHEN COALESCE(c.pago_em, '') = ''
-                             OR (COALESCE(c.pago_valor, '') <> '' AND COALESCE(c.resto_em, '') = '' AND CAST(c.pago_valor AS REAL) < CAST(c.valor AS REAL))
-                            THEN 1 ELSE 0 END) AS abertas
+                   SUM(CASE WHEN COALESCE(c.pago_em, '') = '' THEN 1 ELSE 0 END) AS abertas
             FROM vendas v LEFT JOIN comissoes c ON c.venda_id = v.id
             WHERE v.status <> 'descartada' AND v.tipo IN ('venda','upgrade','segundo')
             GROUP BY mes ORDER BY mes DESC";
@@ -70,8 +69,7 @@ function comissoes_meses(): array
 function comissoes_do_mes(string $mes, array $filtro = []): array
 {
     $sql = "SELECT v.id, v.tipo, v.nome, v.dados, v.status, v.crm_id, v.ixc_passos, v.recebido_em, v.vendedor_id, d.nome AS vendedor,
-                   c.venda_id AS tem, c.ixc_cliente, c.vencimento, c.instalacao, c.roteador, c.valor, c.valor_plano, c.venc_previsto, c.cliente_pagou, c.pago_em, c.obs,
-                   c.pago_valor, c.resto_em, c.cliente_pagou_em
+                   c.venda_id AS tem, c.ixc_cliente, c.vencimento, c.instalacao, c.roteador, c.valor, c.valor_plano, c.venc_previsto, c.cliente_pagou, c.pago_em, c.obs, c.cliente_pagou_em
             FROM vendas v JOIN vendedores d ON d.id = v.vendedor_id LEFT JOIN comissoes c ON c.venda_id = v.id
             WHERE v.status <> 'descartada' AND v.tipo IN ('venda','upgrade','segundo')
               AND strftime('%Y-%m', v.recebido_em, 'localtime') = ?";
@@ -95,7 +93,7 @@ function comissoes_do_mes(string $mes, array $filtro = []): array
             $r['roteador'] = dinheiro((string)($dados['valRot'] ?? ''));
             $r['valor'] = $r['cliente_pagou'] = $r['pago_em'] = $r['obs'] = '';
         }
-        foreach (['pago_valor', 'resto_em', 'cliente_pagou_em'] as $cp) $r[$cp] = (string)($r[$cp] ?? '');
+        $r['cliente_pagou_em'] = (string)($r['cliente_pagou_em'] ?? '');
         $r['cpf'] = (string)($dados['cpf'] ?? '');
         $r['plano'] = $r['tipo'] === 'upgrade'
             ? trim(up((string)($dados['velNova'] ?? '')) . (($dados['valNovo'] ?? '') !== '' ? ' · R$ ' . $dados['valNovo'] : ''))
@@ -121,45 +119,28 @@ function comissoes_do_mes(string $mes, array $filtro = []): array
         }
         $pagou = $r['cliente_pagou'];
         if (!empty($filtro['pagou']) && !($filtro['pagou'] === 'S' ? $pagou === 'S' : ($filtro['pagou'] === 'N' ? $pagou === 'N' : $pagou === ''))) continue;
-        if (!empty($filtro['paga']) && ($filtro['paga'] === 'sim') !== (comissao_falta($r) <= 0.0)) continue;
+        if (!empty($filtro['paga']) && ($filtro['paga'] === 'sim') !== ($r['pago_em'] !== '')) continue;
         $r['situacao'] = comissao_situacao($r, $mes);
         $out[] = $r;
     }
     return $out;
 }
 
-/** Pagamento parcial com o resto ainda por pagar. */
-function comissao_parcial(array $l): bool
-{
-    return $l['pago_em'] !== '' && $l['resto_em'] === '' && $l['pago_valor'] !== '' && (float)$l['pago_valor'] < (float)$l['valor'];
-}
-
-/** Quanto da comissão já foi pago (tudo, nada ou a parte paga). */
-function comissao_ja_paga(array $l): float
-{
-    if ($l['pago_em'] === '') return 0.0;
-    return comissao_parcial($l) ? (float)$l['pago_valor'] : (float)$l['valor'];
-}
-
-/** Quanto ainda falta pagar da comissão. */
-function comissao_falta(array $l): float
-{
-    return round((float)$l['valor'] - comissao_ja_paga($l), 2);
-}
-
 /**
  * Situação da linha para a cor na tela (prioridade na ordem de COMISSAO_SITUACOES):
- * parcial (azul) > paga (verde) > atrasou (cinza) > apagar (amarelo) > naopagou (laranja riscado); '' = a vencer.
+ * cinza (cliente pagou 3+ meses depois da venda) > azul (2 meses depois) > verde (comissão paga)
+ * > amarelo (cliente pagou) > laranja riscado (cliente não pagou); '' = a vencer.
  */
 function comissao_situacao(array $l, string $mesVenda): string
 {
-    if (comissao_parcial($l)) return 'parcial';
-    if ($l['pago_em'] !== '') return 'paga';
-    if ($l['cliente_pagou'] === 'S') {
-        $dt = (string)($l['cliente_pagou_em'] ?? '');
-        if (preg_match('/^\d{4}-\d{2}/', $dt) && substr($dt, 0, 7) >= mes_soma($mesVenda, COMISSAO_MESES_ATRASO)) return 'atrasou';
-        return 'apagar';
+    $dt = (string)($l['cliente_pagou_em'] ?? '');
+    if ($l['cliente_pagou'] === 'S' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dt)) {
+        $mp = substr($dt, 0, 7);
+        if ($mp >= mes_soma($mesVenda, 3)) return 'atrasou';
+        if ($mp === mes_soma($mesVenda, 2)) return 'mes2';
     }
+    if ($l['pago_em'] !== '') return 'paga';
+    if ($l['cliente_pagou'] === 'S') return 'apagar';
     return $l['cliente_pagou'] === 'N' ? 'naopagou' : '';
 }
 
@@ -171,13 +152,11 @@ function comissoes_totais(array $linhas): array
         $v = (float)$l['valor'];
         $t['total'] += $v;
         if ($l['valor'] === '') $t['semvalor']++;
-        $t['paga'] += comissao_ja_paga($l);
-        $falta = comissao_falta($l);
-        // parcial: o resto conta como "a pagar" (a parte paga já saiu)
-        if ($l['pago_em'] === '' || $falta > 0) {
+        if ($l['pago_em'] !== '') $t['paga'] += $v;
+        else {
             $t['abertas']++;
-            if ($l['cliente_pagou'] === 'S' || $l['pago_em'] !== '') $t['apagar'] += $falta;
-            else $t['espera'] += $falta;
+            if ($l['cliente_pagou'] === 'S') $t['apagar'] += $v;
+            else $t['espera'] += $v;
         }
     }
     return $t;
@@ -231,12 +210,11 @@ function comissoes_precos_planos(): array
 /** Grava as linhas editadas. $linhas = [venda_id => [campo => valor]] */
 function comissoes_salvar(array $linhas, string $quem): int
 {
-    $up = db()->prepare("INSERT INTO comissoes (venda_id, ixc_cliente, vencimento, instalacao, roteador, valor, valor_plano, cliente_pagou, pago_em, obs, pago_valor, resto_em, cliente_pagou_em, atualizado_em, por)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
+    $up = db()->prepare("INSERT INTO comissoes (venda_id, ixc_cliente, vencimento, instalacao, roteador, valor, valor_plano, cliente_pagou, pago_em, obs, cliente_pagou_em, atualizado_em, por)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
         ON CONFLICT(venda_id) DO UPDATE SET ixc_cliente=CASE WHEN excluded.ixc_cliente = '' THEN comissoes.ixc_cliente ELSE excluded.ixc_cliente END,
             vencimento=CASE WHEN excluded.vencimento = '' THEN comissoes.vencimento ELSE excluded.vencimento END, instalacao=excluded.instalacao,
             roteador=excluded.roteador, valor=excluded.valor, valor_plano=excluded.valor_plano, cliente_pagou=excluded.cliente_pagou, pago_em=excluded.pago_em, obs=excluded.obs,
-            pago_valor=excluded.pago_valor, resto_em=excluded.resto_em,
             cliente_pagou_em=CASE WHEN excluded.cliente_pagou <> 'S' THEN '' WHEN excluded.cliente_pagou_em = '' THEN comissoes.cliente_pagou_em ELSE excluded.cliente_pagou_em END,
             atualizado_em=excluded.atualizado_em, por=excluded.por");
     $mesVenda = db()->prepare("SELECT strftime('%Y-%m', recebido_em, 'localtime') FROM vendas WHERE id = ?");
@@ -255,17 +233,11 @@ function comissoes_salvar(array $linhas, string $quem): int
         $valor = dinheiro((string)($c['valor'] ?? ''));
         $auto = dinheiro((string)($c['valor_auto'] ?? ''));
         if ($auto !== '' && $valor === $auto && $pago === '') $valor = '';
-        // pagamento parcial: só vale com mês de pagamento e menor que a comissão; o resto é pago num mês igual ou depois
-        $pVal = $pago !== '' ? dinheiro((string)($c['pago_valor'] ?? '')) : '';
-        $vCheio = $valor !== '' ? $valor : $auto;
-        if ($pVal !== '' && ($vCheio === '' || (float)$pVal >= (float)$vCheio)) $pVal = '';
-        $resto = $pVal !== '' ? (string)($c['resto_em'] ?? '') : '';
-        if ($resto !== '' && (!preg_match('/^\d{4}-\d{2}$/', $resto) || $resto < $pago)) $resto = '';
         $pagouEm = $pagou === 'S' ? (string)($c['cliente_pagou_em'] ?? '') : '';
         if ($pagouEm !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $pagouEm)) $pagouEm = '';
         $up->execute([(int)$id, mb_substr(so_digitos((string)($c['ixc_cliente'] ?? '')), 0, 12), $venc,
             dinheiro((string)($c['instalacao'] ?? '')), dinheiro((string)($c['roteador'] ?? '')), $valor,
-            dinheiro((string)($c['valor_plano'] ?? '')), $pagou, $pago, mb_substr(trim((string)($c['obs'] ?? '')), 0, 300), $pVal, $resto, $pagouEm, $quem]);
+            dinheiro((string)($c['valor_plano'] ?? '')), $pagou, $pago, mb_substr(trim((string)($c['obs'] ?? '')), 0, 300), $pagouEm, $quem]);
         $n++;
     }
     return $n;
@@ -274,14 +246,11 @@ function comissoes_salvar(array $linhas, string $quem): int
 /** Quanto foi pago em um mês, por vendedor e tipo (vale qualquer mês de venda). */
 function comissoes_pagas_em(string $mes): array
 {
-    // pagamento parcial: a parte entra no mês em que foi paga e o resto no mês do resto
-    $q = db()->prepare("SELECT d.nome AS vendedor, v.tipo, COUNT(*) AS n,
-                               SUM(CASE WHEN c.pago_em = :m THEN (CASE WHEN c.pago_valor <> '' THEN CAST(c.pago_valor AS REAL) ELSE CAST(c.valor AS REAL) END) ELSE 0 END
-                                 + CASE WHEN c.resto_em = :m AND c.pago_valor <> '' THEN CAST(c.valor AS REAL) - CAST(c.pago_valor AS REAL) ELSE 0 END) AS total,
+    $q = db()->prepare("SELECT d.nome AS vendedor, v.tipo, COUNT(*) AS n, SUM(CAST(c.valor AS REAL)) AS total,
                                strftime('%Y-%m', v.recebido_em, 'localtime') AS mes_venda
                         FROM comissoes c JOIN vendas v ON v.id = c.venda_id JOIN vendedores d ON d.id = v.vendedor_id
-                        WHERE c.pago_em = :m OR (c.resto_em = :m AND c.pago_valor <> '') GROUP BY d.nome, v.tipo, mes_venda ORDER BY d.nome");
-    $q->execute([':m' => $mes]);
+                        WHERE c.pago_em = ? GROUP BY d.nome, v.tipo, mes_venda ORDER BY d.nome");
+    $q->execute([$mes]);
     $out = [];
     foreach ($q as $r) {
         $o = &$out[$r['vendedor']];
