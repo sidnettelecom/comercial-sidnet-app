@@ -148,7 +148,7 @@ const PERM_ACOES = [
     'tentar' => 'vendas.lista', 'forcar' => 'vendas.lista', 'descartar' => 'vendas.lista', 'excluir' => 'vendas.lista', 'enviar_agora' => 'vendas.lista',
     'vend_novo' => 'cfg.users', 'vend_senha' => 'cfg.users', 'vend_crm' => 'cfg.users', 'vend_ativo' => 'cfg.users', 'crm_vendedores' => 'cfg.users',
     'plano_salvar' => 'cfg.planos', 'plano_novo' => 'cfg.planos', 'plano_ativo' => 'cfg.planos', 'plano_excluir' => 'cfg.planos', 'plano_mover' => 'cfg.planos', 'planos_ixc' => 'cfg.planos',
-    'comissoes_salvar' => 'com.lista', 'comissoes_ixc' => 'com.lista', 'planilha_importar' => 'com.planilha', 'planilha_salvar' => 'com.planilha',
+    'comissoes_salvar' => 'com.lista', 'comissoes_ixc' => 'com.lista', 'comsup_salvar' => 'com.lista', 'planilha_importar' => 'com.planilha', 'planilha_salvar' => 'com.planilha',
     'rec_salvar' => 'rec.lista', 'rec_excluir' => 'rec.lista', 'rec_buscar' => 'rec.lista', 'rec_mais' => 'rec.lista',
     'rec_teste_salvar' => 'rec.teste', 'rec_tipos_salvar' => 'rec.dash', 'rec_imp_puxar' => 'rec.lista', 'rec_marcar' => 'rec.lista', 'rec_imp_cfg' => 'rec.lista', 'rec_imp_assuntos' => 'rec.lista',
     'rec_regra_salvar' => 'rec.com', 'rec_com_salvar' => 'rec.com', 'rec_pagar' => 'rec.com',
@@ -344,6 +344,11 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $n = comissoes_salvar((array)($_POST['c'] ?? []), $quem);
             registrar($quem, 'salvou comissões', $n . ' venda(s)');
             $msg = "Comissões salvas ($n venda" . ($n === 1 ? '' : 's') . ').';
+        } elseif ($a === 'comsup_salvar') {
+            $mesS = (string)($_POST['mes'] ?? '');
+            $n = comissao_sup_salvar($mesS, (array)($_POST['sup'] ?? []), $quem);
+            registrar($quem, 'salvou comissão do supervisor', mes_nome($mesS));
+            $msg = 'Comissão do supervisor de ' . mes_nome($mesS) . ' salva.';
         } elseif ($a === 'comissoes_ixc') {
             $n = comissoes_atualizar_ixc(300);
             registrar($quem, 'atualizou comissões do IXC', (string)$n);
@@ -1265,7 +1270,7 @@ main>*{min-width:0}
 .dh-chart{width:100%;height:auto;display:block}.dh-chart text{font:12px var(--f);fill:var(--muted)}.dh-chart text.on{font-weight:800;fill:var(--ink)}
 .dh-leg{display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;font-weight:700;margin-top:6px}.dh-leg span{display:flex;align-items:center;gap:6px}.dh-leg i{width:12px;height:12px;border-radius:4px;display:inline-block}
 .dh-prog{display:flex;align-items:center;gap:8px;min-width:170px}.dh-prog .dh-bar{flex:1;margin:0;height:12px}.dh-prog b{font-size:12.5px;min-width:42px;text-align:right}
-.dh-metas table{min-width:860px}.dh-metas td{vertical-align:middle}.dh-metas input{width:76px;text-align:center;font-weight:700}
+.dh-metas table{min-width:860px}.dh-metas td{vertical-align:middle}.dh-metas input{width:76px;text-align:center;font-weight:700}.dh-metas .dh-pct{white-space:nowrap}.dh-metas .dh-pct input{width:52px}.dh-regra{margin:0 0 8px;padding:8px 10px;border-radius:8px;background:var(--bg)}
 .dh-chip{display:inline-block;white-space:nowrap;font-size:11.5px;font-weight:800;padding:3px 8px;border-radius:8px}.dh-chip.ok{background:var(--ok-bg);color:var(--ok)}.dh-chip.q{background:#fef3c7;color:#92400e}.dh-chip.er{background:var(--er-bg);color:var(--er)}
 .rk-podio{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;margin:14px 0}
 .rk-p{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 16px;display:grid;gap:6px;position:relative}
@@ -1519,7 +1524,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
 ?>
   <div class="card"><form method="get" class="row"><input type="hidden" name="p" value="mes">
       <h2 style="margin:0">Vendas do mês por vendedor</h2>
-      <select name="mes" aria-label="Mês" data-auto><?php for ($i = 0; $i <= 12; $i++): $om = mes_soma($mesAtualM, -$i); ?><option value="<?= $om ?>" <?= $om === $mesM ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endfor ?></select>
+      <select name="mes" aria-label="Mês" data-auto><?php for ($i = -1; $i <= 12; $i++): $om = mes_soma($mesAtualM, -$i); ?><option value="<?= $om ?>" <?= $om === $mesM ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endfor ?></select>
       <button>Ver</button></form>
     <p class="small" style="margin:8px 0 0">Tudo o que os vendedores cadastraram no mês (vendas novas, upgrades e 2º ponto), mais vendidos primeiro. Clique no vendedor para ver os clientes.</p>
   </div>
@@ -1551,12 +1556,14 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
 <?php elseif ($p === 'dash'):
     // ---- dashboard comercial: ranking, mês a mês e metas ----
     $mesHoje = date('Y-m');
-    $mesD = preg_match('/^\d{4}-\d{2}$/', (string)($_GET['mes'] ?? '')) && (string)$_GET['mes'] <= $mesHoje ? (string)$_GET['mes'] : $mesHoje;
+    // dá para abrir o mês que vem, para deixar as metas prontas antes do dia 1
+    $mesD = preg_match('/^\d{4}-\d{2}$/', (string)($_GET['mes'] ?? '')) && (string)$_GET['mes'] <= mes_soma($mesHoje, 1) ? (string)$_GET['mes'] : $mesHoje;
+    $futuro = $mesD > $mesHoje;
     $antD = mes_soma($mesD, -1);
     $corrente = $mesD === $mesHoje;
     $diasMes = (int)date('t', strtotime($mesD . '-01'));
     $diaHoje = (int)date('j');
-    $esperado = $corrente ? $diaHoje / $diasMes : 1.0;         // quanto do mês já passou
+    $esperado = $corrente ? $diaHoje / $diasMes : ($futuro ? 0.0 : 1.0);         // quanto do mês já passou
     $mesesG = array_map(fn($i) => mes_soma($mesD, $i), range(-5, 0)); // 6 meses do gráfico
     $num = dash_numeros($mesesG[0], $mesD);
     // mês corrente: compara com o mesmo período do mês anterior (dia 1 até hoje)
@@ -1569,12 +1576,15 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     // o supervisor não entra como vendedor: a meta e o resultado dele são a soma dos outros
     $vendD = [];
     $supNome = '';
+    $supId = 0;
     foreach (db()->query('SELECT id, nome, ativo, supervisor FROM vendedores ORDER BY nome') as $vd) {
         $vid = (int)$vd['id'];
-        if ($vd['supervisor']) { $supNome = $supNome ?: (string)$vd['nome']; continue; }
+        if ($vd['supervisor']) { if (!$supId) { $supNome = (string)$vd['nome']; $supId = $vid; } continue; }
         if ($vd['ativo'] || isset($num[$vid]) || isset($metasD[$vid])) $vendD[$vid] = $vd['nome'];
     }
+    $metaSup = $supId ? ($metasD[$supId] ?? null) : null; // meta própria do supervisor (vazia = soma dos vendedores)
     $metasD = array_intersect_key($metasD, $vendD);
+    $pctMetas = metas_valem($mesD); // a partir de jan/2027 a meta define o percentual da comissão
     $rotEquipe = $supNome !== '' ? h($supNome) . ' <span class="small">supervisor · soma da equipe</span>' : 'EQUIPE';
     $CORES = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2', '#dc2626', '#65a30d', '#c026d3', '#475569'];
     $corV = [];
@@ -1587,8 +1597,8 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     };
     $tA = $tot($num, $mesD);
     $tB = $tot($numAnt, $antD);
-    $metaTV = array_sum(array_map(fn($m) => (int)$m['v'], $metasD));
-    $metaTU = array_sum(array_map(fn($m) => (int)$m['u'], $metasD));
+    $metaTV = $metaSup['v'] ?? null ?: array_sum(array_map(fn($m) => (int)$m['v'], $metasD));
+    $metaTU = $metaSup['u'] ?? null ?: array_sum(array_map(fn($m) => (int)$m['u'], $metasD));
     $proj = $corrente ? (int)round($tA['v'] / max(1, $diaHoje) * $diasMes) : $tA['v'];
     $cmpTxt = $corrente ? "vs. dia 1 a $diaHoje de " . mes_nome($antD) : 'vs. ' . mes_nome($antD);
     $R = fn(float $v) => 'R$ ' . brl(number_format($v, 2, '.', ''));
@@ -1607,9 +1617,9 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     };
 ?>
   <div class="topo">
-    <div><h1>Dashboard comercial</h1><p class="small"><?= h(mes_nome($mesD)) ?><?= $corrente ? ", dia $diaHoje de $diasMes" : ', mês fechado' ?>. Vendas = venda nova + 2º ponto; upgrades contam à parte.</p></div>
+    <div><h1>Dashboard comercial</h1><p class="small"><?= h(mes_nome($mesD)) ?><?= $corrente ? ", dia $diaHoje de $diasMes" : ($futuro ? ', ainda não começou' : ', mês fechado') ?>. Vendas = venda nova + 2º ponto; upgrades contam à parte.</p></div>
     <form method="get" class="row"><input type="hidden" name="p" value="dash"><input type="hidden" name="g" value="<?= h($g) ?>"><?php if ($gv): ?><input type="hidden" name="gv" value="<?= $gv ?>"><?php endif ?>
-      <select name="mes" aria-label="Mês" data-auto><?php for ($i = 0; $i <= 12; $i++): $om = mes_soma($mesHoje, -$i); ?><option value="<?= $om ?>" <?= $om === $mesD ? 'selected' : '' ?>><?= h(mes_nome($om)) ?><?= $i === 0 ? ' (até hoje)' : '' ?></option><?php endfor ?></select>
+      <select name="mes" aria-label="Mês" data-auto><?php for ($i = -1; $i <= 12; $i++): $om = mes_soma($mesHoje, -$i); ?><option value="<?= $om ?>" <?= $om === $mesD ? 'selected' : '' ?>><?= h(mes_nome($om)) ?><?= $i === 0 ? ' (até hoje)' : ($i < 0 ? ' (próximo, para as metas)' : '') ?></option><?php endfor ?></select>
       <noscript><button>Ver</button></noscript></form>
   </div>
 
@@ -1701,32 +1711,54 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     </table></div>
   </section>
 
-  <section class="card dh-card dh-metas">
+  <section class="card dh-card dh-metas" id="metas">
     <h2>Metas de <?= h(mes_nome($mesD)) ?>
       <?php if ($admin): ?><form method="post" class="in"><?= csrf_campo() ?><input type="hidden" name="acao" value="metas_copiar"><input type="hidden" name="mes" value="<?= h($mesD) ?>"><button>Copiar metas de <?= h(mes_nome($antD)) ?></button></form><?php endif ?>
     </h2>
     <p class="small" style="margin:0 0 8px"><?= $admin ? 'Digite a meta de cada vendedor e clique em Salvar. Campo vazio = sem meta.' : 'As metas são definidas pelo gestor admin.' ?> A barra mostra quanto já foi feito<?= $corrente ? '; o tracinho preto marca onde ele deveria estar hoje, pelo dia do mês' : '' ?>.</p>
+    <?php if ($pctMetas): ?><p class="small dh-regra">O mês vai do dia 1 ao último dia. <b>Bateu a meta</b>: ganha o primeiro percentual; <b>não bateu</b>: o segundo. Vendas e 2º ponto: % do valor do plano, só quando o cliente paga. Upgrades: % do valor que subiu no plano. O supervisor ganha sobre a soma das vendas e upgrades da equipe toda. Linha em <span class="dh-chip q">regra padrão</span> ainda não foi salva: já vale assim, e você pode mudar e salvar.</p><?php endif ?>
     <?php if ($admin): ?><form method="post"><?= csrf_campo() ?><input type="hidden" name="acao" value="metas_salvar"><?php endif ?><input type="hidden" name="mes" value="<?= h($mesD) ?>">
     <div class="tw"><table>
-      <tr><th>Vendedor</th><th>Meta vendas</th><th>Vendas feitas</th><th>Progresso vendas</th><th>Meta upgrades</th><th>Upgrades feitos</th><th>Progresso upgrades</th><th>Situação</th></tr>
+      <tr><th>Vendedor</th><th>Meta vendas</th><th>Vendas feitas</th><th>Progresso vendas</th><?php if ($pctMetas): ?><th>Comissão vendas<br><span class="small">bateu · não bateu</span></th><?php endif ?><th>Meta upgrades</th><th>Upgrades feitos</th><th>Progresso upgrades</th><?php if ($pctMetas): ?><th>Comissão upgrades<br><span class="small">bateu · não bateu</span></th><?php endif ?><th>Situação</th></tr>
       <?php $situacao = function (array $a, ?int $mv, ?int $mu) use ($admin, $esperado, $corrente, $diasMes, $diaHoje): string {
           if (!$mv && !$mu) return '<span class="dh-chip q">' . ($admin ? 'definir meta' : 'sem meta') . '</span>';
+          if ($esperado <= 0) return '<span class="dh-chip q">começa dia 1</span>';
           $ok = (!$mv || $a['v'] >= $mv * $esperado) && (!$mu || $a['u'] >= $mu * $esperado);
           if (!$corrente) return $ok ? '<span class="dh-chip ok">bateu a meta</span>' : '<span class="dh-chip er">não bateu</span>';
           if ($ok) return '<span class="dh-chip ok">no ritmo</span>';
           $falta = implode(' e ', array_filter([$mv && $a['v'] < $mv ? ($mv - $a['v']) . ' vendas' : '', $mu && $a['u'] < $mu ? ($mu - $a['u']) . ' upgrades' : '']));
           return '<span class="dh-chip er">abaixo do ritmo</span><div class="small">faltam ' . h($falta) . ' em ' . ($diasMes - $diaHoje) . ' dias</div>';
       };
-      foreach ($vendD as $vid => $nome): $a = $de($num, $vid, $mesD); $mv = $metasD[$vid]['v'] ?? null; $mu = $metasD[$vid]['u'] ?? null; $sit = $situacao($a, $mv, $mu); ?>
-      <tr><td><b><?= h($nome) ?></b></td>
-        <td><?php if ($admin): ?><input type="number" min="0" inputmode="numeric" name="meta[<?= $vid ?>][v]" value="<?= $mv ?? '' ?>" aria-label="Meta de vendas de <?= h($nome) ?>"><?php else: ?><b><?= $mv ?? '—' ?></b><?php endif ?></td>
+      $fmtP = fn($p) => $p === null ? '' : rtrim(rtrim(number_format((float)$p, 2, ',', ''), '0'), ',');
+      // campos de meta (número) e percentuais (bateu · não bateu) de um vendedor
+      $cMeta = fn(int $vid, string $k, ?int $v, string $nome) => $admin
+          ? '<input type="number" min="0" inputmode="numeric" name="meta[' . $vid . '][' . $k . ']" value="' . ($v ?? '') . '" aria-label="Meta de ' . ($k === 'v' ? 'vendas' : 'upgrades') . ' de ' . h($nome) . '">'
+          : '<b>' . ($v ?? '—') . '</b>';
+      $cPct = function (int $vid, string $k, ?array $m, string $nome) use ($admin, $fmtP): string {
+          $ok = $m['p' . $k . '_ok'] ?? null; $nao = $m['p' . $k . '_nao'] ?? null;
+          if (!$admin) return '<b>' . h(pct_txt($ok)) . '</b> · ' . h(pct_txt($nao));
+          $tp = $k === 'v' ? 'vendas' : 'upgrades';
+          return '<span class="dh-pct"><input name="meta[' . $vid . '][p' . $k . '_ok]" value="' . h($fmtP($ok)) . '" inputmode="decimal" aria-label="% das ' . $tp . ' de ' . h($nome) . ' se bater a meta">%'
+              . ' · <input name="meta[' . $vid . '][p' . $k . '_nao]" value="' . h($fmtP($nao)) . '" inputmode="decimal" aria-label="% das ' . $tp . ' de ' . h($nome) . ' se não bater">%</span>';
+      };
+      foreach ($vendD as $vid => $nome): $a = $de($num, $vid, $mesD); $m = $metasD[$vid] ?? null; $mv = $m['v'] ?? null; $mu = $m['u'] ?? null; $sit = $situacao($a, $mv, $mu); ?>
+      <tr><td><b><?= h($nome) ?></b><?= $pctMetas && !empty($m['auto']) ? '<br><span class="dh-chip q">regra padrão</span>' : '' ?></td>
+        <td><?= $cMeta($vid, 'v', $mv, $nome) ?></td>
         <td class="n"><b><?= $a['v'] ?></b></td><td><?= dash_barra($a['v'], $mv, $esperado) ?></td>
-        <td><?php if ($admin): ?><input type="number" min="0" inputmode="numeric" name="meta[<?= $vid ?>][u]" value="<?= $mu ?? '' ?>" aria-label="Meta de upgrades de <?= h($nome) ?>"><?php else: ?><b><?= $mu ?? '—' ?></b><?php endif ?></td>
-        <td class="n"><b><?= $a['u'] ?></b></td><td><?= dash_barra($a['u'], $mu, $esperado) ?></td><td><?= $sit ?></td></tr>
+        <?php if ($pctMetas): ?><td><?= $cPct($vid, 'v', $m, $nome) ?></td><?php endif ?>
+        <td><?= $cMeta($vid, 'u', $mu, $nome) ?></td>
+        <td class="n"><b><?= $a['u'] ?></b></td><td><?= dash_barra($a['u'], $mu, $esperado) ?></td>
+        <?php if ($pctMetas): ?><td><?= $cPct($vid, 'u', $m, $nome) ?></td><?php endif ?>
+        <td><?= $sit ?></td></tr>
       <?php endforeach ?>
-      <tr class="soma"><td><?= $rotEquipe ?></td><td class="n"><?= $metaTV ?: '—' ?></td><td class="n"><?= $tA['v'] ?></td><td><?= dash_barra($tA['v'], $metaTV ?: null, $esperado) ?></td>
-        <td class="n"><?= $metaTU ?: '—' ?></td><td class="n"><?= $tA['u'] ?></td><td><?= dash_barra($tA['u'], $metaTU ?: null, $esperado) ?></td><td><?= $supNome !== '' && ($metaTV || $metaTU) ? $situacao($tA, $metaTV ?: null, $metaTU ?: null) : '' ?></td></tr>
+      <tr class="soma"><td><?= $rotEquipe ?><?= $pctMetas && !empty($metaSup['auto']) ? '<br><span class="dh-chip q">regra padrão</span>' : '' ?></td>
+        <td class="n"><?= $supId && $pctMetas ? $cMeta($supId, 'v', $metaSup['v'] ?? null, $supNome) : ($metaTV ?: '—') ?></td><td class="n"><?= $tA['v'] ?></td><td><?= dash_barra($tA['v'], $metaTV ?: null, $esperado) ?></td>
+        <?php if ($pctMetas): ?><td><?= $supId ? $cPct($supId, 'v', $metaSup, $supNome) : '' ?></td><?php endif ?>
+        <td class="n"><?= $supId && $pctMetas ? $cMeta($supId, 'u', $metaSup['u'] ?? null, $supNome) : ($metaTU ?: '—') ?></td><td class="n"><?= $tA['u'] ?></td><td><?= dash_barra($tA['u'], $metaTU ?: null, $esperado) ?></td>
+        <?php if ($pctMetas): ?><td><?= $supId ? $cPct($supId, 'u', $metaSup, $supNome) : '' ?></td><?php endif ?>
+        <td><?= $supNome !== '' && ($metaTV || $metaTU) ? $situacao($tA, $metaTV ?: null, $metaTU ?: null) : '' ?></td></tr>
     </table></div>
+    <?php if ($pctMetas && $supId && !$metaSup): ?><p class="small">Sem meta própria do supervisor: a meta dele é a soma das metas dos vendedores, e ele fica sem comissão automática.</p><?php endif ?>
     <?php if ($admin): ?><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="pri">Salvar metas</button></div>
     </form><?php endif ?>
   </section>
@@ -1873,6 +1905,40 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
       <?php endforeach ?>
       <?php if (!$porVend): ?><tr><td colspan="9" class="small">Nenhuma venda nesse mês com esses filtros.</td></tr><?php endif ?>
     </table></div>
+  <?php if (metas_valem($mes)): $mcM = metas_comissao_mes($mes); $Rm = fn(float $v) => 'R$ ' . brl(number_format($v, 2, '.', '')); ?>
+  <div class="card tw"><h2>Metas de <?= h(mes_nome($mes)) ?> <span class="small">· definem o percentual da comissão<?= $admin ? ' · <a href="?p=dash&amp;mes=' . h($mes) . '#metas">mudar metas e percentuais</a>' : '' ?></span></h2>
+    <p class="small">Bateu a meta de vendas: ganha o % maior sobre o valor do plano de cada venda e 2º ponto com o cliente pagando; não bateu: o menor. Upgrade: % do valor que subiu no plano. O valor da comissão de cada venda vem calculado; se você digitar outro, vale o digitado. <?= META_CONTA_SO_PAGAS ? 'Para a meta, só contam as vendas em que o cliente já pagou.' : 'Para a meta, contam todas as vendas do mês (dia 1 ao último dia).' ?></p>
+    <table>
+      <tr><th>Vendedor</th><th class="n">Vendas</th><th>Meta</th><th>% vendas</th><th class="n">Upgrades</th><th>Meta</th><th>% upgrades</th></tr>
+      <?php foreach ($mcM['vend'] as $vid => $x): $m = $x['meta']; ?>
+      <tr<?= $x['sup'] ? ' class="soma"' : '' ?>><td><b><?= h($x['nome']) ?></b><?= $x['sup'] ? ' <span class="small">supervisor · equipe toda</span>' : '' ?><?= !empty($m['auto']) ? ' <span class="small">(regra padrão)</span>' : '' ?></td>
+        <td class="n"><?= $x['feito_v'] ?></td><td><?= isset($m['v']) && $m['v'] ? $m['v'] . ' ' . ($x['bateu_v'] ? '<span class="pill ok">bateu</span>' : '<span class="pill q">faltam ' . ($m['v'] - $x['feito_v']) . '</span>') : '<span class="small">sem meta</span>' ?></td>
+        <td><b><?= h(pct_txt($x['pct_v'])) ?></b></td>
+        <td class="n"><?= $x['feito_u'] ?></td><td><?= isset($m['u']) && $m['u'] ? $m['u'] . ' ' . ($x['bateu_u'] ? '<span class="pill ok">bateu</span>' : '<span class="pill q">faltam ' . ($m['u'] - $x['feito_u']) . '</span>') : '<span class="small">sem meta</span>' ?></td>
+        <td><b><?= h(pct_txt($x['pct_u'])) ?></b><?= $x['pct_u'] !== null ? ' <span class="small">do que subiu</span>' : '' ?></td></tr>
+      <?php endforeach ?>
+    </table>
+    <?php if ($mcM['sup']): $opSup = []; for ($mm = $mes; $mm <= mes_soma($mesAtual, 1); $mm = mes_soma($mm, 1)) $opSup[] = $mm; ?>
+    <form method="post" style="margin-top:12px"><?= csrf_campo() ?><input type="hidden" name="acao" value="comsup_salvar"><input type="hidden" name="mes" value="<?= h($mes) ?>">
+      <h3 style="margin:0 0 6px">Comissão do supervisor</h3>
+      <table>
+        <tr><th>Supervisor</th><th class="n">Vendas da equipe pagas</th><th class="n">Upgrades pagos (o que subiu)</th><th class="n">Calculado</th><th>Comissão</th><th class="n">Esperando o cliente</th><th>Paga em</th></tr>
+        <?php foreach ($mcM['sup'] as $sid => $sp): $x = $mcM['vend'][$sid]; ?>
+        <tr class="<?= $sp['pago_em'] !== '' ? 'paga' : '' ?>"><td><b><?= h($x['nome']) ?></b></td>
+          <td class="n"><?= $Rm($sp['base_v_pago']) ?> <span class="small">× <?= h(pct_txt($x['pct_v'])) ?></span></td>
+          <td class="n"><?= $Rm($sp['base_u_pago']) ?> <span class="small">× <?= h(pct_txt($x['pct_u'])) ?></span></td>
+          <td class="n"><?= $Rm($sp['calc']) ?></td>
+          <td><span class="rs"><input name="sup[<?= $sid ?>][valor]" value="<?= h(brl(number_format($sp['valor'], 2, '.', ''))) ?>" size="7" inputmode="decimal" class="forte" aria-label="Comissão do supervisor"></span><?= $sp['manual'] !== '' && $sp['pago_em'] === '' ? '<br><span class="small">digitado</span>' : '' ?></td>
+          <td class="n"><?= $Rm($sp['espera']) ?></td>
+          <td><select name="sup[<?= $sid ?>][pago_em]" aria-label="Comissão do supervisor paga em"><option value="">Não paga</option><?php foreach ($opSup as $om): ?><option value="<?= $om ?>" <?= $sp['pago_em'] === $om ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endforeach ?></select></td></tr>
+        <?php endforeach ?>
+      </table>
+      <p class="small">Só entra o que o cliente já pagou; o resto aparece em "esperando o cliente" e entra sozinho quando o IXC mostrar o pagamento. Depois de marcar como paga, o valor fica fixo.</p>
+      <div class="row" style="justify-content:flex-end"><button class="pri">Salvar comissão do supervisor</button></div>
+    </form>
+    <?php endif ?>
+  </div>
+  <?php endif ?>
   <?php if ($filtro['vend']): ?>
   <div class="card navv">
     <a class="bt" href="<?= h($qs(['vend' => null])) ?>">Todos os vendedores</a>
@@ -1903,7 +1969,8 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
         <td><input type="date" name="<?= $k ?>[vencimento]" value="<?= h($l['vencimento']) ?>" aria-label="Vencimento do boleto"><?= $l['vencimento'] === '' && $l['venc_previsto'] !== '' ? '<br><span class="small prev" title="O IXC ainda não tem o boleto. A data real entra sozinha quando ele for gerado.">previsto ' . h(date('d/m/Y', strtotime($l['venc_previsto']))) . '</span>' : ($l['dia_venc'] !== '' && $l['vencimento'] === '' ? '<br><span class="small">dia ' . h($l['dia_venc']) . '</span>' : '') ?></td>
         <td><span class="rs"><input name="<?= $k ?>[instalacao]" value="<?= h(brl($l['instalacao'])) ?>" size="6" inputmode="decimal" placeholder="0,00" aria-label="Valor da instalação"></span></td>
         <td><span class="rs"><input name="<?= $k ?>[roteador]" value="<?= h(brl($l['roteador'])) ?>" size="6" inputmode="decimal" placeholder="0,00" aria-label="Valor do roteador"></span></td>
-        <td><span class="rs"><input name="<?= $k ?>[valor]" value="<?= h(brl($l['valor'])) ?>" size="6" inputmode="decimal" placeholder="0,00" aria-label="Valor da comissão" class="forte"></span></td>
+        <td><span class="rs"><input name="<?= $k ?>[valor]" value="<?= h(brl($l['valor'])) ?>" size="6" inputmode="decimal" placeholder="0,00" aria-label="Valor da comissão" class="forte"></span><?php if ($l['valor_auto'] !== ''): ?><input type="hidden" name="<?= $k ?>[valor_auto]" value="<?= h($l['valor_auto']) ?>"><?php endif ?>
+          <?php if ($l['pct'] !== null): ?><br><span class="small" title="<?= $l['auto'] ? 'Calculado pela meta do mês. Muda sozinho se a meta mudar, até ser paga.' : 'Valor digitado. Pela meta seria R$ ' . h(brl($l['valor_auto'])) ?>"><?= h(pct_txt($l['pct'])) ?><?= $l['tipo'] === 'upgrade' ? ' do que subiu' : '' ?><?= $l['auto'] ? ' · meta' : ' · digitado' ?></span><?php endif ?></td>
         <td><select name="<?= $k ?>[cliente_pagou]" aria-label="Cliente pagou"><option value="">A vencer</option><option value="S" <?= $l['cliente_pagou'] === 'S' ? 'selected' : '' ?>>Sim</option><option value="N" <?= $l['cliente_pagou'] === 'N' ? 'selected' : '' ?>>Não</option></select></td>
         <td><select name="<?= $k ?>[pago_em]" aria-label="Comissão paga em"><option value="">Não paga</option><?php foreach ($opMeses as $om): ?><option value="<?= $om ?>" <?= $l['pago_em'] === $om ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endforeach ?></select>
           <input type="hidden" name="<?= $k ?>[obs]" value="<?= h($l['obs']) ?>"></td>

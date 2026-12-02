@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/base.php';
 require_once __DIR__ . '/ixc.php'; // sem_acento
+require_once __DIR__ . '/metas_comissao.php'; // a partir de jan/2027 a comissão segue as metas do mês
 
 const COMISSAO_TIPOS = ['venda' => 'Venda', 'upgrade' => 'Upgrade', 'segundo' => '2º ponto'];
 const MESES_PT = ['', 'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -67,6 +68,8 @@ function comissoes_do_mes(string $mes, array $filtro = []): array
     $q = db()->prepare($sql);
     $q->execute($args);
     $precos = comissoes_precos_planos();
+    // a partir de jan/2027: comissão calculada pela meta do mês enquanto ninguém digitar outro valor
+    $metasCom = metas_valem($mes) ? metas_comissao_mes($mes) : null;
     $out = [];
     foreach ($q as $r) {
         $dados = json_decode((string)$r['dados'], true) ?: [];
@@ -91,6 +94,15 @@ function comissoes_do_mes(string $mes, array $filtro = []): array
         $r['venc_previsto'] = (string)($r['venc_previsto'] ?? '');
         if ($r['venc_previsto'] === '' && $r['vencimento'] === '') {
             $r['venc_previsto'] = venc_previsto(date('Y-m-d', strtotime((string)$r['recebido_em'])), (int)$r['dia_venc']);
+        }
+        $r['valor_auto'] = '';
+        $r['pct'] = null;
+        $r['auto'] = false;
+        if ($metasCom !== null) {
+            $mc = $metasCom['venda'][(int)$r['id']] ?? ['pct' => null, 'valor' => ''];
+            $r['pct'] = $mc['pct'];
+            $r['valor_auto'] = $mc['valor'];
+            if ($r['valor'] === '' && $mc['valor'] !== '') { $r['valor'] = $mc['valor']; $r['auto'] = true; }
         }
         $pagou = $r['cliente_pagou'];
         if (!empty($filtro['pagou']) && !($filtro['pagou'] === 'S' ? $pagou === 'S' : ($filtro['pagou'] === 'N' ? $pagou === 'N' : $pagou === ''))) continue;
@@ -184,8 +196,12 @@ function comissoes_salvar(array $linhas, string $quem): int
         $pagou = in_array($c['cliente_pagou'] ?? '', ['S', 'N'], true) ? $c['cliente_pagou'] : '';
         $pago = (string)($c['pago_em'] ?? '');
         if ($pago !== '' && (!preg_match('/^\d{4}-\d{2}$/', $pago) || $pago < $mv)) $pago = '';
+        // valor calculado pela meta: se ficou igual, continua automático (muda se a meta mudar); depois de pago, fica fixo
+        $valor = dinheiro((string)($c['valor'] ?? ''));
+        $auto = dinheiro((string)($c['valor_auto'] ?? ''));
+        if ($auto !== '' && $valor === $auto && $pago === '') $valor = '';
         $up->execute([(int)$id, mb_substr(so_digitos((string)($c['ixc_cliente'] ?? '')), 0, 12), $venc,
-            dinheiro((string)($c['instalacao'] ?? '')), dinheiro((string)($c['roteador'] ?? '')), dinheiro((string)($c['valor'] ?? '')),
+            dinheiro((string)($c['instalacao'] ?? '')), dinheiro((string)($c['roteador'] ?? '')), $valor,
             dinheiro((string)($c['valor_plano'] ?? '')), $pagou, $pago, mb_substr(trim((string)($c['obs'] ?? '')), 0, 300), $quem]);
         $n++;
     }
@@ -207,6 +223,17 @@ function comissoes_pagas_em(string $mes): array
         $o['n'] = ($o['n'] ?? 0) + (int)$r['n'];
         $o['total'] = ($o['total'] ?? 0) + (float)$r['total'];
         if ($r['mes_venda'] !== $mes) $o['atrasadas'][] = mes_nome($r['mes_venda']);
+        unset($o);
+    }
+    // comissão do supervisor (soma da equipe) paga neste mês
+    metas_com_tabela();
+    $q = db()->prepare("SELECT d.nome, s.mes, CAST(s.valor AS REAL) AS valor FROM comissao_sup s JOIN vendedores d ON d.id = s.vendedor_id WHERE s.pago_em = ?");
+    $q->execute([$mes]);
+    foreach ($q as $r) {
+        $o = &$out[$r['nome']];
+        $o['n'] = ($o['n'] ?? 0) + 1;
+        $o['total'] = ($o['total'] ?? 0) + (float)$r['valor'];
+        $o['atrasadas'][] = 'supervisão de ' . mes_nome($r['mes']);
         unset($o);
     }
     return $out;

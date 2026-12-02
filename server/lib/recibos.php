@@ -84,6 +84,11 @@ function recibos_partes(string $mes, array $origens): array
             if ($r['valor'] === '' || ($r['pago_em'] === '' && $r['cliente_pagou'] !== 'S')) continue;
             $add((string)$r['vendedor'], 'vendas', $r['pago_em'] !== '', COMISSAO_TIPOS[$r['tipo']] ?? $r['tipo'], (float)$r['valor']);
         }
+        // supervisor: comissão sobre a soma da equipe (a partir das metas de jan/2027)
+        foreach (metas_comissao_mes($mes)['sup'] as $sid => $sp) {
+            $nomeS = (string)(db()->query('SELECT nome FROM vendedores WHERE id = ' . (int)$sid)->fetchColumn() ?: '');
+            $add($nomeS, 'vendas', $sp['pago_em'] !== '', 'Supervisão da equipe', (float)$sp['valor']);
+        }
     }
     if (in_array('rec', $origens, true)) {
         foreach (rec_do_mes($mes) as $r) {
