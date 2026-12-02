@@ -10,6 +10,7 @@ require_once __DIR__ . '/../../lib/repasse.php';
 require_once __DIR__ . '/../../lib/vendedores.php';
 require_once __DIR__ . '/../../lib/comissoes.php';
 require_once __DIR__ . '/../../lib/comissoes_planilha.php'; // PLANILHA-TEMP
+require_once __DIR__ . '/../../lib/importar_vendas.php';
 require_once __DIR__ . '/../../lib/dashboard.php';
 require_once __DIR__ . '/../../lib/permissoes.php';
 require_once __DIR__ . '/../../lib/recolhimento.php';
@@ -343,6 +344,27 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $n = comissoes_atualizar_ixc(300);
             registrar($quem, 'atualizou comissões do IXC', (string)$n);
             $msg = $n ? "$n venda(s) atualizadas com dados do IXC." : 'Nada novo no IXC: o que dava para achar já está preenchido.';
+        } elseif ($a === 'imp_conferir' || $a === 'imp_gravar') {
+            if (!$admin) throw new RuntimeException('Só o admin importa vendas.');
+            if ($a === 'imp_conferir') {
+                $arq = $_FILES['csv'] ?? null;
+                if (!$arq || ($arq['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file((string)$arq['tmp_name'])) throw new RuntimeException('Escolha o arquivo CSV.');
+                $dp = imp_data((string)($_POST['data_padrao'] ?? ''));
+                if ($dp === '') throw new RuntimeException('Escolha a data da venda para as linhas sem data.');
+                $_SESSION['imp_vendas'] = ['vend' => (int)($_POST['vend'] ?? 0), 'linhas' => imp_conferir(imp_ler_csv((string)$arq['tmp_name']), $dp, !empty($_POST['usar_ixc']))];
+                $msg = 'Confira a lista abaixo e importe as linhas marcadas.';
+            } else {
+                $imp = $_SESSION['imp_vendas'] ?? null;
+                if (!$imp) throw new RuntimeException('Mande o arquivo de novo.');
+                $marc = array_map('intval', (array)($_POST['linha'] ?? []));
+                $sel = array_values(array_intersect_key($imp['linhas'], array_flip($marc)));
+                $n = imp_gravar($sel, (int)($_POST['vend'] ?? $imp['vend']), $quem);
+                unset($_SESSION['imp_vendas']);
+                registrar($quem, 'importou vendas de fora do sistema', $n . ' linha(s)');
+                $msg = "$n venda(s)/upgrade(s) importada(s). Elas aparecem em Vendas e Comissões, sem nada no IXC.";
+            }
+        } elseif ($a === 'imp_cancelar') {
+            unset($_SESSION['imp_vendas']);
         } elseif ($a === 'planilha_importar') { // PLANILHA-TEMP
             $arq = $_FILES['csv'] ?? null;
             if (!$arq || ($arq['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file((string)$arq['tmp_name'])) throw new RuntimeException('Escolha o arquivo CSV da planilha.');
@@ -970,7 +992,7 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $p = !empty($gestor['trocar']) ? 'trocar' : ($_GET['p'] ?? '');
 $AREA_PAG = ['vendas' => 'vendas.lista', 'excluir' => 'vendas.lista', 'mes' => 'vendas.mes', 'dash' => 'dash', 'vendedores' => 'cfg.users', 'planos' => 'cfg.planos',
-    'comissoes' => 'com.lista', 'planilha' => 'com.planilha', 'gestores' => 'cfg.gest', 'config' => 'admin', 'senha' => '', 'trocar' => '',
+    'comissoes' => 'com.lista', 'planilha' => 'com.planilha', 'importar' => 'admin', 'gestores' => 'cfg.gest', 'config' => 'admin', 'senha' => '', 'trocar' => '',
     'recolhimentos' => 'rec.lista', 'rec_teste' => 'rec.teste', 'rec_dash' => 'rec.dash', 'rec_comissao' => 'rec.com', 'instalacoes' => 'inst.lista', 'inst_comissao' => 'inst.com', 'inst_analise' => 'inst.analise', 'inst_rank' => 'inst.rank',
     'rh_lancar' => 'rh.lanc', 'rh_fecha' => 'rh.fecha', 'rh_func' => 'rh.func', 'rh_cfg' => 'admin', 'recibos' => 'recibos', 'auditoria' => 'recibos.audit',
     'serv' => 'serv.saldo', 'serv_extrato' => 'serv.saldo', 'serv_lista' => 'serv.saldo', 'serv_lancar' => 'serv', 'serv_cad' => 'serv.cad', 'colab' => 'cfg.colab', 'rixc' => 'admin', 'aluguel' => 'aluguel.ver', 'credito' => 'cred.ver',
@@ -1353,7 +1375,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
 <aside class="lado">
   <div class="marca"><img src="/app/logo-96.png" alt="" width="48" height="48"><div><b>Portal Sidnet</b><span>Comercial, financeiro e campo</span></div><a class="sair" href="?sair=1" title="Sair (<?= h($quem) ?>)">Sair</a></div>
   <nav aria-label="Seções"><?= ($pode('dash') ? $aba('dash', 'Dashboard') : '')
-    . $grupo('vendas', 'Vendas', [['vendas', 'Vendas', $pode('vendas.lista'), ['vendas', 'excluir']], ['mes', 'Vendas do mês', $pode('vendas.mes')], ['comissoes', 'Comissões', $pode('com.lista')], ['planilha', 'Comissões planilha', $pode('com.planilha')] /* PLANILHA-TEMP */])
+    . $grupo('vendas', 'Vendas', [['vendas', 'Vendas', $pode('vendas.lista'), ['vendas', 'excluir']], ['mes', 'Vendas do mês', $pode('vendas.mes')], ['comissoes', 'Comissões', $pode('com.lista')], ['planilha', 'Comissões planilha', $pode('com.planilha')] /* PLANILHA-TEMP */, ['importar', 'Importar vendas', $admin]])
     . $grupo('recolhimento', 'Recolhimento', [['recolhimentos', 'Recolhimentos', $pode('rec.lista')], ['rec_teste', 'Teste de equipamentos', $pode('rec.teste')], ['rec_dash', 'Relatório dos testes', $pode('rec.dash')], ['rec_comissao', 'Comissão', $pode('rec.com')]])
     . $grupo('instalacao', 'Instalação', [['instalacoes', 'Instalações concluídas', $pode('inst.lista')], ['inst_analise', 'Análise da instalação', $pode('inst.analise')], ['inst_rank', 'Melhores técnicos', $pode('inst.rank')], ['inst_comissao', 'Comissões', $pode('inst.com')]])
     . $grupo('rh', 'RH', [['rh_lancar', 'Lançamentos', $pode('rh.lanc')], ['rh_fecha', 'Fechamento do mês', $pode('rh.fecha')], ['rh_func', 'Funcionários', $pode('rh.func')], ['rh_cfg', 'Feriados e valores', $admin]])
@@ -1889,6 +1911,44 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
       <?php if ($pagas): ?><tr class="soma"><td>Total</td><?php foreach (['venda', 'upgrade', 'segundo'] as $t): ?><td class="n">R$ <?= brl(number_format($g[$t], 2, '.', '')) ?></td><?php endforeach ?><td class="n"><b>R$ <?= brl(number_format($g['total'], 2, '.', '')) ?></b></td><td></td></tr>
       <?php else: ?><tr><td colspan="6" class="small">Nenhuma comissão marcada como paga em <?= h(mes_nome($pagoMes)) ?>.</td></tr><?php endif ?>
     </table></div>
+
+<?php elseif ($p === 'importar'):
+    $imp = $_SESSION['imp_vendas'] ?? null;
+    $vends = db()->query('SELECT id, nome FROM vendedores ORDER BY ativo DESC, nome')->fetchAll(); ?>
+  <div class="card"><h2>Importar vendas feitas fora do sistema</h2>
+    <p class="small">Para vendas e upgrades que o vendedor anotou na planilha antes de usar o app. O cliente já está no IXC: aqui a venda só entra no portal (Vendas, Vendas do mês e Comissões). <b>Nada é enviado ao IXC.</b> Antes de gravar, o portal mostra o que já existe no sistema para não duplicar.</p>
+    <?php if (!$imp): ?>
+    <form method="post" enctype="multipart/form-data" class="row" style="margin-top:8px"><?= csrf_campo() ?><input type="hidden" name="acao" value="imp_conferir">
+      <label>Vendedor <select name="vend" required><option value="">escolha</option><?php foreach ($vends as $vd): ?><option value="<?= (int)$vd['id'] ?>"><?= h($vd['nome']) ?></option><?php endforeach ?></select></label>
+      <label>Arquivo <input type="file" name="csv" accept=".csv,text/csv" required></label>
+      <label>Data da venda (linhas sem data) <input type="date" name="data_padrao" required value="<?= h(date('Y-m-01', strtotime('first day of last month'))) ?>"></label>
+      <label><input type="checkbox" name="usar_ixc" value="1" checked> nas vendas, usar o dia do cadastro do cliente no IXC</label>
+      <button class="pri">Conferir</button></form>
+    <?php endif ?>
+  </div>
+  <?php if ($imp):
+    $impSit = ['nova' => ['Nova', 'ok'], 'conferir' => ['Já tem algo parecido', 'er'], 'importada' => ['Já importada', 'mu']];
+    $impN = array_count_values(array_column($imp['linhas'], 'situacao')); ?>
+  <form method="post" class="card tw"><?= csrf_campo() ?><input type="hidden" name="acao" value="imp_gravar">
+    <h2>Conferência: <?= count($imp['linhas']) ?> linha(s) · <?= (int)($impN['nova'] ?? 0) ?> nova(s) · <?= (int)($impN['conferir'] ?? 0) ?> para conferir · <?= (int)($impN['importada'] ?? 0) ?> já importada(s)</h2>
+    <p class="small">As novas já vêm marcadas. As vermelhas têm o mesmo cliente ou nome no sistema: veja ao lado e marque só se for outra venda.</p>
+    <p><label>Vendedor <select name="vend"><?php foreach ($vends as $vd): ?><option value="<?= (int)$vd['id'] ?>" <?= (int)$vd['id'] === (int)$imp['vend'] ? 'selected' : '' ?>><?= h($vd['nome']) ?></option><?php endforeach ?></select></label></p>
+    <table>
+      <tr><th></th><th>Tipo</th><th>Cliente IXC</th><th>Nome</th><th>Cidade</th><th>Plano</th><th class="n">Valor</th><th>Vencimento</th><th>Pagou</th><th>Data da venda</th><th>No sistema</th></tr>
+      <?php foreach ($imp['linhas'] as $i => $l): [$st, $cls] = $impSit[$l['situacao']]; ?>
+      <tr><td><input type="checkbox" name="linha[]" value="<?= $i ?>" <?= $l['situacao'] === 'nova' ? 'checked' : '' ?> <?= $l['situacao'] === 'importada' ? 'disabled' : '' ?> aria-label="Importar <?= h($l['nome']) ?>"></td>
+        <td><?= h(COMISSAO_TIPOS[$l['tipo']]) ?></td><td><?= h($l['ixc_cliente']) ?></td><td><?= h($l['nome']) ?></td><td><?= h($l['cidade']) ?></td>
+        <td><?= h($l['plano']) ?><?= $l['tipo'] === 'upgrade' && $l['plano_anterior'] !== '' ? '<br><span class="small">antes: ' . h($l['plano_anterior']) . ($l['valor_anterior'] !== '' ? ' · R$ ' . h(brl($l['valor_anterior'])) : '') . '</span>' : '' ?></td>
+        <td class="n"><?= h(brl($l['valor'])) ?></td><td><?= h($l['vencimento'] ? date('d/m/Y', strtotime($l['vencimento'])) : '') ?></td>
+        <td><?= ['S' => 'sim', 'N' => 'não', '' => ''][$l['pagou']] ?></td>
+        <td><?= h(date('d/m/Y', strtotime($l['data']))) ?><br><span class="small"><?= h($l['data_origem']) ?></span></td>
+        <td><span class="pill <?= $cls ?>"><?= h($st) ?></span><?php if ($l['achou'] !== ''): ?><div class="small"><?= h($l['achou']) ?></div><?php endif ?></td></tr>
+      <?php endforeach ?>
+    </table>
+    <p class="row"><button class="pri">Importar as marcadas</button></p>
+  </form>
+  <form method="post" class="card"><?= csrf_campo() ?><input type="hidden" name="acao" value="imp_cancelar"><button>Cancelar e mandar outro arquivo</button></form>
+  <?php endif ?>
 
 <?php /* ---- PLANILHA-TEMP: comissões da planilha do Excel (apagar este bloco inteiro quando quitar tudo) ---- */ ?>
 

@@ -290,7 +290,7 @@ try {
     if ($acao === 'historico') {
         // o histórico do app fica no aparelho; isto traz o que o vendedor já mandou de qualquer aparelho
         $q = db()->prepare('SELECT id_app, tipo, dados, status, crm_id, erro, recebido_em FROM vendas
-                            WHERE vendedor_id = ? ORDER BY id DESC LIMIT 500');
+                            WHERE vendedor_id = ? AND id_app NOT LIKE \'planilha%\' ORDER BY id DESC LIMIT 500');
         $q->execute([$vend['id']]);
         $lista = [];
         foreach ($q as $v) {
