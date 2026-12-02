@@ -105,6 +105,12 @@ Aba **Dashboard** do painel, para o gestor admin e para quem o admin liberar em 
   Em Comissões, o valor de cada venda vem calculado enquanto ninguém digitar outro (depois de paga fica fixo), e há o
   quadro "Comissão do supervisor" com o mês em que foi paga (entra em Recibos).
 
+**Cores das comissões** (Comissões, desde 2026-12-02): cada linha tem uma cor pela situação, com legenda no topo. Quando
+vale mais de uma, ganha a primeira. Pelo mês em que o cliente pagou, contando do mês da venda (ex.: venda em outubro):
+**cinza** = pagou em janeiro ou depois; **azul** = pagou em dezembro; pagou em novembro = normal: **verde** quando a
+comissão está paga, **amarelo** enquanto não. **Laranja riscado** = cliente não pagou; branco = boleto a vencer.
+O dia em que o cliente pagou ("pagou em") vem do IXC (`pagamento_data` do boleto) e pode ser corrigido à mão.
+
 **Supervisor** (Configurações → Supervisor da equipe): um vendedor marcado como supervisor não tem meta própria.
 A meta e o resultado dele são a soma de todos os outros vendedores; ele sai do ranking e aparece na linha de total.
 

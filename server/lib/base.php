@@ -147,6 +147,10 @@ function criar_tabelas(PDO $pdo): void
         // valor mensal do plano vendido (vem do cadastro de planos; o admin pode corrigir)
         $pdo->exec("ALTER TABLE comissoes ADD COLUMN valor_plano TEXT NOT NULL DEFAULT ''");
     }
+    if (!in_array('cliente_pagou_em', $colsC, true)) {
+        // dia em que o cliente pagou o boleto da comissão (AAAA-MM-DD, vem do IXC; '-' = o IXC não informou)
+        $pdo->exec("ALTER TABLE comissoes ADD COLUMN cliente_pagou_em TEXT NOT NULL DEFAULT ''");
+    }
     $colsD = array_column($pdo->query('PRAGMA table_info(vendedores)')->fetchAll(), 'name');
     if (!in_array('ixc_vendedor_id', $colsD, true)) {
         $pdo->exec("ALTER TABLE vendedores ADD COLUMN ixc_vendedor_id TEXT NOT NULL DEFAULT ''");

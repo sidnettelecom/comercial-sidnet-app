@@ -11,6 +11,18 @@ require_once __DIR__ . '/ixc.php'; // sem_acento
 require_once __DIR__ . '/metas_comissao.php'; // a partir de jan/2027 a comissão segue as metas do mês
 
 const COMISSAO_TIPOS = ['venda' => 'Venda', 'upgrade' => 'Upgrade', 'segundo' => '2º ponto'];
+/**
+ * Cor de cada linha das comissões, na ordem de prioridade (a primeira que valer ganha).
+ * Pelo mês em que o cliente pagou, contando do mês da venda: venda em outubro, pagou em novembro = normal
+ * (amarelo, verde quando a comissão é paga); pagou em dezembro = azul; pagou em janeiro ou depois = cinza.
+ */
+const COMISSAO_SITUACOES = [
+    'atrasou' => 'Cliente pagou no 3º mês depois da venda ou depois',
+    'mes2' => 'Cliente pagou no 2º mês depois da venda',
+    'paga' => 'Comissão paga',
+    'apagar' => 'Cliente pagou (falta pagar a comissão)',
+    'naopagou' => 'Cliente não pagou',
+];
 const MESES_PT = ['', 'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
 /** "2026-11" -> "Novembro/2026" */
@@ -57,7 +69,7 @@ function comissoes_meses(): array
 function comissoes_do_mes(string $mes, array $filtro = []): array
 {
     $sql = "SELECT v.id, v.tipo, v.nome, v.dados, v.status, v.crm_id, v.ixc_passos, v.recebido_em, v.vendedor_id, d.nome AS vendedor,
-                   c.venda_id AS tem, c.ixc_cliente, c.vencimento, c.instalacao, c.roteador, c.valor, c.valor_plano, c.venc_previsto, c.cliente_pagou, c.pago_em, c.obs
+                   c.venda_id AS tem, c.ixc_cliente, c.vencimento, c.instalacao, c.roteador, c.valor, c.valor_plano, c.venc_previsto, c.cliente_pagou, c.pago_em, c.obs, c.cliente_pagou_em
             FROM vendas v JOIN vendedores d ON d.id = v.vendedor_id LEFT JOIN comissoes c ON c.venda_id = v.id
             WHERE v.status <> 'descartada' AND v.tipo IN ('venda','upgrade','segundo')
               AND strftime('%Y-%m', v.recebido_em, 'localtime') = ?";
@@ -81,6 +93,7 @@ function comissoes_do_mes(string $mes, array $filtro = []): array
             $r['roteador'] = dinheiro((string)($dados['valRot'] ?? ''));
             $r['valor'] = $r['cliente_pagou'] = $r['pago_em'] = $r['obs'] = '';
         }
+        $r['cliente_pagou_em'] = (string)($r['cliente_pagou_em'] ?? '');
         $r['cpf'] = (string)($dados['cpf'] ?? '');
         $r['plano'] = $r['tipo'] === 'upgrade'
             ? trim(up((string)($dados['velNova'] ?? '')) . (($dados['valNovo'] ?? '') !== '' ? ' · R$ ' . $dados['valNovo'] : ''))
@@ -107,9 +120,28 @@ function comissoes_do_mes(string $mes, array $filtro = []): array
         $pagou = $r['cliente_pagou'];
         if (!empty($filtro['pagou']) && !($filtro['pagou'] === 'S' ? $pagou === 'S' : ($filtro['pagou'] === 'N' ? $pagou === 'N' : $pagou === ''))) continue;
         if (!empty($filtro['paga']) && ($filtro['paga'] === 'sim') !== ($r['pago_em'] !== '')) continue;
+        $r['situacao'] = comissao_situacao($r, $mes);
         $out[] = $r;
     }
     return $out;
+}
+
+/**
+ * Situação da linha para a cor na tela (prioridade na ordem de COMISSAO_SITUACOES):
+ * cinza (cliente pagou 3+ meses depois da venda) > azul (2 meses depois) > verde (comissão paga)
+ * > amarelo (cliente pagou) > laranja riscado (cliente não pagou); '' = a vencer.
+ */
+function comissao_situacao(array $l, string $mesVenda): string
+{
+    $dt = (string)($l['cliente_pagou_em'] ?? '');
+    if ($l['cliente_pagou'] === 'S' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dt)) {
+        $mp = substr($dt, 0, 7);
+        if ($mp >= mes_soma($mesVenda, 3)) return 'atrasou';
+        if ($mp === mes_soma($mesVenda, 2)) return 'mes2';
+    }
+    if ($l['pago_em'] !== '') return 'paga';
+    if ($l['cliente_pagou'] === 'S') return 'apagar';
+    return $l['cliente_pagou'] === 'N' ? 'naopagou' : '';
 }
 
 /** Somas de uma lista de comissões: total, já paga, a pagar (cliente pagou), esperando o cliente. */
@@ -178,11 +210,12 @@ function comissoes_precos_planos(): array
 /** Grava as linhas editadas. $linhas = [venda_id => [campo => valor]] */
 function comissoes_salvar(array $linhas, string $quem): int
 {
-    $up = db()->prepare("INSERT INTO comissoes (venda_id, ixc_cliente, vencimento, instalacao, roteador, valor, valor_plano, cliente_pagou, pago_em, obs, atualizado_em, por)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
+    $up = db()->prepare("INSERT INTO comissoes (venda_id, ixc_cliente, vencimento, instalacao, roteador, valor, valor_plano, cliente_pagou, pago_em, obs, cliente_pagou_em, atualizado_em, por)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
         ON CONFLICT(venda_id) DO UPDATE SET ixc_cliente=CASE WHEN excluded.ixc_cliente = '' THEN comissoes.ixc_cliente ELSE excluded.ixc_cliente END,
             vencimento=CASE WHEN excluded.vencimento = '' THEN comissoes.vencimento ELSE excluded.vencimento END, instalacao=excluded.instalacao,
             roteador=excluded.roteador, valor=excluded.valor, valor_plano=excluded.valor_plano, cliente_pagou=excluded.cliente_pagou, pago_em=excluded.pago_em, obs=excluded.obs,
+            cliente_pagou_em=CASE WHEN excluded.cliente_pagou <> 'S' THEN '' WHEN excluded.cliente_pagou_em = '' THEN comissoes.cliente_pagou_em ELSE excluded.cliente_pagou_em END,
             atualizado_em=excluded.atualizado_em, por=excluded.por");
     $mesVenda = db()->prepare("SELECT strftime('%Y-%m', recebido_em, 'localtime') FROM vendas WHERE id = ?");
     $n = 0;
@@ -200,9 +233,11 @@ function comissoes_salvar(array $linhas, string $quem): int
         $valor = dinheiro((string)($c['valor'] ?? ''));
         $auto = dinheiro((string)($c['valor_auto'] ?? ''));
         if ($auto !== '' && $valor === $auto && $pago === '') $valor = '';
+        $pagouEm = $pagou === 'S' ? (string)($c['cliente_pagou_em'] ?? '') : '';
+        if ($pagouEm !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $pagouEm)) $pagouEm = '';
         $up->execute([(int)$id, mb_substr(so_digitos((string)($c['ixc_cliente'] ?? '')), 0, 12), $venc,
             dinheiro((string)($c['instalacao'] ?? '')), dinheiro((string)($c['roteador'] ?? '')), $valor,
-            dinheiro((string)($c['valor_plano'] ?? '')), $pagou, $pago, mb_substr(trim((string)($c['obs'] ?? '')), 0, 300), $quem]);
+            dinheiro((string)($c['valor_plano'] ?? '')), $pagou, $pago, mb_substr(trim((string)($c['obs'] ?? '')), 0, 300), $pagouEm, $quem]);
         $n++;
     }
     return $n;
@@ -250,11 +285,12 @@ function comissoes_atualizar_ixc(int $limite = 40, int $id = 0): int
 {
     if (destino() !== 'ixc') return 0;
     require_once __DIR__ . '/ixc.php';
-    $sql = "SELECT v.id, v.tipo, v.dados, v.ixc_passos, v.recebido_em, c.venda_id AS tem, c.ixc_cliente, c.vencimento, c.cliente_pagou, c.valor_plano, c.venc_previsto, c.boleto_n
+    $sql = "SELECT v.id, v.tipo, v.dados, v.ixc_passos, v.recebido_em, c.venda_id AS tem, c.ixc_cliente, c.vencimento, c.cliente_pagou, c.valor_plano, c.venc_previsto, c.boleto_n, c.cliente_pagou_em
             FROM vendas v LEFT JOIN comissoes c ON c.venda_id = v.id
             WHERE v.status = 'crm' AND v.tipo IN ('venda','upgrade','segundo')"
         . ($id ? ' AND v.id = ' . $id : " AND v.recebido_em >= datetime('now','-150 days')
-            AND (c.venda_id IS NULL OR c.ixc_cliente = '' OR c.vencimento = '' OR c.cliente_pagou <> 'S' OR c.valor_plano = '')")
+            AND (c.venda_id IS NULL OR c.ixc_cliente = '' OR c.vencimento = '' OR c.cliente_pagou <> 'S' OR c.valor_plano = ''
+                 OR (c.cliente_pagou = 'S' AND c.cliente_pagou_em = ''))")
         . ' ORDER BY v.id DESC LIMIT ' . max(1, $limite);
     $api = ixc();
     $hoje = date('Y-m-d');
@@ -263,7 +299,7 @@ function comissoes_atualizar_ixc(int $limite = 40, int $id = 0): int
     $upPrev = db()->prepare("UPDATE comissoes SET venc_previsto = ? WHERE venda_id = ?");
     $upPlano = db()->prepare("UPDATE comissoes SET valor_plano = ? WHERE venda_id = ? AND valor_plano = ''");
     $precos = null; // valor de cada plano de venda no IXC, lido uma vez só
-    $up = db()->prepare("UPDATE comissoes SET ixc_cliente = ?, vencimento = ?, cliente_pagou = ?, atualizado_em = datetime('now','localtime'), por = 'IXC' WHERE venda_id = ?");
+    $up = db()->prepare("UPDATE comissoes SET ixc_cliente = ?, vencimento = ?, cliente_pagou = ?, cliente_pagou_em = ?, atualizado_em = datetime('now','localtime'), por = 'IXC' WHERE venda_id = ?");
     foreach (db()->query($sql)->fetchAll() as $v) {
         $dados = json_decode((string)$v['dados'], true) ?: [];
         $passos = json_decode((string)$v['ixc_passos'], true) ?: [];
@@ -317,12 +353,24 @@ function comissoes_atualizar_ixc(int $limite = 40, int $id = 0): int
         }
         if ($prev !== (string)($v['venc_previsto'] ?? '')) { $upPrev->execute([$prev, (int)$v['id']]); }
         $pagou = (string)($v['cliente_pagou'] ?? '');
+        $pagouEm = (string)($v['cliente_pagou_em'] ?? '');
         if ($bol) {
-            if (($bol['status'] ?? '') === 'R') $pagou = 'S';
+            if (($bol['status'] ?? '') === 'R') {
+                $pagou = 'S';
+                if ($pagouEm === '' || $pagouEm === '-') {
+                    foreach (['pagamento_data', 'data_pagamento', 'baixa_data', 'data_baixa'] as $cd) {
+                        $dt = substr((string)($bol[$cd] ?? ''), 0, 10);
+                        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $dt) && $dt > '1900-01-01') { $pagouEm = $dt; break; }
+                    }
+                }
+            }
             elseif ($pagou === '' && $venc !== '' && $venc < $hoje) $pagou = 'N';
         }
-        if ($cli !== (string)$v['ixc_cliente'] || $venc !== (string)$v['vencimento'] || $pagou !== (string)$v['cliente_pagou']) {
-            $up->execute([$cli, $venc, $pagou, (int)$v['id']]);
+        // marcado "Sim" sem data no IXC: '-' para não procurar de novo a cada 30 minutos
+        if ($pagou === 'S' && $pagouEm === '') $pagouEm = '-';
+        if ($pagou !== 'S') $pagouEm = '';
+        if ($cli !== (string)$v['ixc_cliente'] || $venc !== (string)$v['vencimento'] || $pagou !== (string)$v['cliente_pagou'] || $pagouEm !== (string)($v['cliente_pagou_em'] ?? '')) {
+            $up->execute([$cli, $venc, $pagou, $pagouEm, (int)$v['id']]);
             $mudou++;
         }
     }
