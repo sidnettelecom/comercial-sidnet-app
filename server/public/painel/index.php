@@ -24,6 +24,7 @@ require_once __DIR__ . '/../../lib/recibos_ixc.php';
 require_once __DIR__ . '/../../lib/auditoria.php';
 require_once __DIR__ . '/../../lib/aluguel.php';
 require_once __DIR__ . '/../../lib/credito.php';
+require_once __DIR__ . '/../../lib/fornecedores.php';
 require_once __DIR__ . '/../../lib/dre.php';
 dash_tabela();
 perm_tabela();
@@ -33,6 +34,7 @@ rh_tabela();
 serv_tabela();
 aluguel_tabela();
 cred_tabela();
+forn_tabela();
 dre_tabela();
 recibos_tabela();
 rh_compl_auto(date('Y-m')); // complemento fixo do mês entra sozinho
@@ -160,8 +162,10 @@ const PERM_ACOES = [
     'serv_equipe_salvar' => 'serv.cad', 'serv_equipe_ativo' => 'serv.cad', 'serv_obra_salvar' => 'serv.cad', 'serv_obra_concluir' => 'serv.cad', 'serv_precos_salvar' => 'serv.cad', 'serv_cabos_salvar' => 'serv.cad',
     'aluguel_salvar' => 'aluguel.cad', 'aluguel_ipca' => 'aluguel.cad', 'aluguel_bc' => 'aluguel.cad',
     'cred_salvar' => 'cred.cad', 'cred_lanc' => 'cred.lanc', 'cred_excluir' => 'cred.lanc',
+    'forn_salvar' => 'forn.cad', 'forn_excluir' => 'forn.cad',
     'dre_puxar' => 'dre.cfg', 'dre_puxar13' => 'dre.cfg', 'dre_conferir_marcar' => 'dre.cfg', 'dre_plano' => 'dre.cfg', 'dre_contas_salvar' => 'dre.cfg', 'dre_metas_salvar' => 'dre.cfg', 'dre_conferir' => 'dre.cfg', 'dre_desconferir' => 'dre.cfg', 'dre_divisao_salvar' => 'dre.cfg', 'dre_divisao_parar' => 'dre.cfg',
 ];
+$fornForm = null; // fornecedor recusado (ex.: telefone inválido): mostra o formulário de novo com o que foi digitado
 $recForm = null; // formulário de O.S de recolhimento para mostrar de novo (erro ou "Buscar nome")
 $instForm = null; // o mesmo para a O.S de instalação
 $rhForm = null; // lançamento do RH que deu erro, para mostrar de novo
@@ -874,6 +878,16 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             registrar($quem, $id ? 'corrigiu abatimento de crédito' : 'lançou abatimento de crédito', "#$cidC {$cC['bem']}: {$lC['descricao']} R$ " . brl($lC['valor']));
             $msg = ($id ? 'Abatimento corrigido. ' : 'Abatimento de ' . rh_rs((float)$lC['valor']) . ' lançado. ') . ($rC['quitado'] ? "{$cC['bem']} QUITADO." : 'Falta receber ' . rh_rs($rC['falta']) . '.');
             $_GET['c'] = $cidC;
+        } elseif ($a === 'forn_salvar') {
+            $fidF = forn_salvar((array)($_POST['f'] ?? []), $id, $quem);
+            $fF = forn_um($fidF);
+            registrar($quem, $id ? 'corrigiu fornecedor' : 'cadastrou fornecedor', "#$fidF {$fF['empresa']}");
+            $msg = ($id ? 'Fornecedor corrigido: ' : 'Fornecedor cadastrado: ') . $fF['empresa'] . '.';
+        } elseif ($a === 'forn_excluir') {
+            if ($fF = forn_excluir($id)) {
+                registrar($quem, 'excluiu fornecedor', "#{$fF['id']} {$fF['empresa']} / {$fF['vendedor']} {$fF['telefone']}");
+                $msg = 'Fornecedor excluído: ' . $fF['empresa'] . '.';
+            }
         } elseif ($a === 'cred_excluir') {
             if ($lC = cred_lanc_excluir($id)) {
                 $cC = cred_contas()[(int)$lC['conta_id']] ?? ['bem' => '?'];
@@ -987,6 +1001,7 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } catch (Throwable $e) {
         $msg = $e instanceof ErroCrm ? "Não consegui falar com o $DEST: " . $e->getMessage() : $e->getMessage();
+        if ($a === 'forn_salvar') $fornForm = ['id' => $id] + (array)($_POST['f'] ?? []); // mostra de novo o que foi digitado
     }
 }
 
@@ -995,12 +1010,12 @@ $AREA_PAG = ['vendas' => 'vendas.lista', 'excluir' => 'vendas.lista', 'mes' => '
     'comissoes' => 'com.lista', 'planilha' => 'com.planilha', 'importar' => 'admin', 'gestores' => 'cfg.gest', 'config' => 'admin', 'senha' => '', 'trocar' => '',
     'recolhimentos' => 'rec.lista', 'rec_teste' => 'rec.teste', 'rec_dash' => 'rec.dash', 'rec_comissao' => 'rec.com', 'instalacoes' => 'inst.lista', 'inst_comissao' => 'inst.com', 'inst_analise' => 'inst.analise', 'inst_rank' => 'inst.rank',
     'rh_lancar' => 'rh.lanc', 'rh_fecha' => 'rh.fecha', 'rh_func' => 'rh.func', 'rh_cfg' => 'admin', 'recibos' => 'recibos', 'auditoria' => 'recibos.audit',
-    'serv' => 'serv.saldo', 'serv_extrato' => 'serv.saldo', 'serv_lista' => 'serv.saldo', 'serv_lancar' => 'serv', 'serv_cad' => 'serv.cad', 'colab' => 'cfg.colab', 'rixc' => 'admin', 'aluguel' => 'aluguel.ver', 'credito' => 'cred.ver',
+    'serv' => 'serv.saldo', 'serv_extrato' => 'serv.saldo', 'serv_lista' => 'serv.saldo', 'serv_lancar' => 'serv', 'serv_cad' => 'serv.cad', 'colab' => 'cfg.colab', 'rixc' => 'admin', 'aluguel' => 'aluguel.ver', 'credito' => 'cred.ver', 'fornecedores' => 'forn.ver',
     'dre' => 'dre.ver', 'dre_altas' => 'dre.ver', 'dre_sim' => 'dre.ver', 'dre_cfg' => 'dre.cfg'];
 if (!isset($AREA_PAG[$p])) $p = 'vendas';
 if ($logado && $p !== 'trocar' && ($_GET['p'] ?? '') === '' && !$pode('vendas.lista')) {
     // tela inicial: a primeira opção liberada, na ordem do menu
-    foreach (['dash', 'mes', 'comissoes', 'planilha', 'recolhimentos', 'rec_teste', 'rec_dash', 'rec_comissao', 'instalacoes', 'inst_analise', 'inst_rank', 'inst_comissao', 'rh_lancar', 'rh_fecha', 'rh_func', 'serv', 'serv_lancar', 'serv_cad', 'aluguel', 'credito', 'dre', 'recibos', 'auditoria', 'gestores', 'vendedores', 'planos', 'colab'] as $pg)
+    foreach (['dash', 'mes', 'comissoes', 'planilha', 'recolhimentos', 'rec_teste', 'rec_dash', 'rec_comissao', 'instalacoes', 'inst_analise', 'inst_rank', 'inst_comissao', 'rh_lancar', 'rh_fecha', 'rh_func', 'serv', 'serv_lancar', 'serv_cad', 'aluguel', 'credito', 'fornecedores', 'dre', 'recibos', 'auditoria', 'gestores', 'vendedores', 'planos', 'colab'] as $pg)
         if ($pode($AREA_PAG[$pg])) { $p = $pg; break; }
 }
 if ($logado && $AREA_PAG[$p] !== '' && !($AREA_PAG[$p] === 'admin' ? $admin : $pode($AREA_PAG[$p]))) $p = 'sem';
@@ -1054,6 +1069,7 @@ $ICONES = [
     'serv' => '<path d="M2 21h20M5 21V9l3-2v14M16 21V9l3-2v14M8 10h8M8 14h8"/>',
     'aluguel' => '<path d="M3 9l1.5-5h15L21 9M3 9v11h18V9M3 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3M10 20v-5h4v5"/>',
     'credito' => '<path d="M5 17h14v-5l-2-5H7l-2 5z"/><path d="M5 12h14"/><circle cx="8" cy="17" r="2"/><circle cx="16" cy="17" r="2"/>',
+    'fornecedores' => '<path d="M3 7h11v10H3zM14 10h4l3 3v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
     'dre' => '<path d="M4 4v16h16"/><path d="M8 15l3-4 3 2 5-6"/><path d="M15 7h4v4"/>',
     'rh' => '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.4 3.6 5.2"/>',
 ];
@@ -1342,6 +1358,7 @@ td.ok{color:var(--ok)}a.bt.pri{background:var(--g-btn);color:#fff;border:0}a.bt.
 .aud td.et a{display:inline-block;margin:3px 8px 0 0;font-weight:700;color:var(--brand);text-decoration:none}
 .aud-fim{margin-top:12px;display:grid;gap:8px}.aud-fim p{margin:0}.aud-fim .q{color:#b45309}
 .rec-form [hidden]{display:none}
+.forn-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:12px}.forn{display:grid;gap:8px;align-content:start}.forn p{margin:0}.forn-nome{font-size:16px}
 input.val{width:96px;text-align:right}
 th.c,td.c{text-align:center}
 .dre-t tr.grp td{font-weight:700}.dre-t tr.sub td:first-child{padding-left:28px}.dre-t tr.sub td{color:var(--muted)}.dre-t tr.sub td a{color:var(--ink);text-decoration:none}.dre-t tr.sub td a:hover{text-decoration:underline}
@@ -1382,6 +1399,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     . $grupo('serv', 'Serviços em execução', [['serv', 'Saldos', $pode('serv.saldo'), ['serv', 'serv_extrato']], ['serv_lancar', 'Lançar', $pode('serv.lanc') || $pode('serv.pag')], ['serv_lista', 'Serviços lançados', $pode('serv.saldo')], ['serv_cad', 'Equipes, obras, cabos e preços', $pode('serv.cad')]])
     . ($pode('aluguel.ver') ? $aba('aluguel', 'Controle de aluguel') : '')
     . ($pode('cred.ver') ? $aba('credito', 'Créditos a receber') : '')
+    . ($pode('forn.ver') ? $aba('fornecedores', 'Fornecedores') : '')
     . $grupo('dre', 'DRE e despesas', [['dre', 'DRE do mês', $pode('dre.ver')], ['dre_altas', 'Despesas altas', $pode('dre.ver')], ['dre_sim', 'E se...?', $pode('dre.ver')], ['dre_cfg', 'Ligar contas e metas', $pode('dre.cfg')]])
     . $grupo('recibos', 'Recibos', [['recibos', 'Gerar recibos', (bool)array_filter(array_keys(RECIBO_ORIGENS), fn($o) => $pode('recibos.' . $o))], ['auditoria', 'Auditoria', $pode('recibos.audit')]])
     . $grupo('config', 'Configurações', [['config', 'Permissões', $admin], ['gestores', 'Gestores', $pode('cfg.gest')], ['vendedores', 'Usuários', $pode('cfg.users')], ['planos', 'Planos', $pode('cfg.planos')], ['colab', 'Colaboradores do IXC', $pode('cfg.colab')], ['rixc', 'Contas a pagar no IXC', $admin && destino() === 'ixc']]) ?></nav>
@@ -3734,6 +3752,59 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     <div class="larga row"><button class="pri" name="acao" value="cred_salvar"><?= $editC ? 'Salvar' : 'Cadastrar crédito' ?></button><?php if ($cC): ?><a href="?p=credito&amp;c=<?= $cidC ?>">Cancelar</a><?php endif ?></div>
     <?php if (!$editC): ?><p class="larga small" style="margin:0">"Já recebido até hoje" entra no extrato como o primeiro abatimento. Depois é só lançar cada serviço novo.</p><?php endif ?>
   </form>
+  <?php endif ?>
+
+<?php elseif ($p === 'fornecedores'):
+    $buscaF = trim((string)($_GET['q'] ?? ''));
+    $segF = trim((string)($_GET['seg'] ?? ''));
+    $lsF = forn_lista($buscaF, $segF);
+    $segsF = forn_segmentos();
+    $totF = (int)db()->query('SELECT COUNT(*) FROM fornecedores')->fetchColumn();
+    $podeCadF = $pode('forn.cad');
+    $editF = false; // false = sem formulário; null = novo; array = corrigindo
+    if ($podeCadF && isset($_GET['novo'])) $editF = null;
+    if ($podeCadF && isset($_GET['editar'])) $editF = forn_um((int)$_GET['editar']) ?? false;
+    if ($podeCadF && !$totF && $editF === false) $editF = null;
+    if ($podeCadF && $fornForm) $editF = $fornForm;
+    $origF = $editF ? forn_um((int)($editF['id'] ?? 0)) : null; // o que está gravado (null = cadastro novo)
+    $voltaF = '?p=fornecedores' . ($buscaF !== '' ? '&q=' . urlencode($buscaF) : '') . ($segF !== '' ? '&seg=' . urlencode($segF) : '');
+?>
+  <div class="topo"><div><h1>Fornecedores</h1><p class="small">Para quem ligar na hora de comprar: a empresa, no que ela é boa de preço, o vendedor e o telefone.</p></div>
+    <div class="row noprint"><?php if ($podeCadF && $editF === false): ?><a class="bt pri" href="?p=fornecedores&amp;novo=1#form-forn">+ Novo fornecedor</a><?php endif ?></div></div>
+  <?php if ($editF !== false): $vF = fn(string $k) => h((string)($editF[$k] ?? '')); ?>
+  <form method="post" action="<?= h($voltaF) ?>" class="card rec-form" id="form-forn"><?= csrf_campo() ?><input type="hidden" name="id" value="<?= (int)($editF['id'] ?? 0) ?>">
+    <h2 class="larga" style="margin:0"><?= $origF ? 'Corrigir fornecedor: ' . h($origF['empresa']) : 'Cadastrar fornecedor' ?></h2>
+    <label>Nome da empresa<input name="f[empresa]" value="<?= $vF('empresa') ?>" maxlength="100" placeholder="ex.: Fibracom" required></label>
+    <label>Segmento<input name="f[segmento]" value="<?= $vF('segmento') ?>" maxlength="80" list="forn-segs" placeholder="ex.: Material de rede"></label>
+    <label class="larga">Bom de preço em (principais materiais)<input name="f[materiais]" value="<?= $vF('materiais') ?>" maxlength="500" placeholder="ex.: cabo drop, CTO, conectores, ONU"></label>
+    <label>Nome do vendedor<input name="f[vendedor]" value="<?= $vF('vendedor') ?>" maxlength="80" placeholder="ex.: Carlos"></label>
+    <label>Telefone de contato<input name="f[telefone]" value="<?= h(forn_fone_txt((string)($editF['telefone'] ?? ''))) ?>" type="tel" inputmode="tel" maxlength="20" placeholder="(31) 99999-9999"></label>
+    <label class="larga">Observação<input name="f[obs]" value="<?= $vF('obs') ?>" maxlength="300" placeholder="ex.: entrega em 2 dias, pedido mínimo R$ 500"></label>
+    <datalist id="forn-segs"><?php foreach ($segsF as $sg): ?><option value="<?= h($sg) ?>"><?php endforeach ?></datalist>
+    <div class="larga row"><button class="pri" name="acao" value="forn_salvar"><?= $origF ? 'Salvar' : 'Cadastrar fornecedor' ?></button><?php if ($totF): ?><a href="<?= h($voltaF) ?>">Cancelar</a><?php endif ?></div>
+  </form>
+  <?php endif ?>
+  <?php if (!$totF && !$podeCadF): ?><div class="msg">Nenhum fornecedor cadastrado ainda.</div><?php endif ?>
+  <?php if ($totF): ?>
+  <form method="get" class="card rec-form noprint"><input type="hidden" name="p" value="fornecedores">
+    <label>Procurar<input type="search" name="q" value="<?= h($buscaF) ?>" placeholder="empresa, material, vendedor..."></label>
+    <?php if ($segsF): ?><label>Segmento<select name="seg" data-auto><option value="">Todos</option><?php foreach ($segsF as $sg): ?><option value="<?= h($sg) ?>" <?= forn_norm($sg) === forn_norm($segF) ? 'selected' : '' ?>><?= h($sg) ?></option><?php endforeach ?></select></label><?php endif ?>
+    <div class="row"><button class="pri">Procurar</button><?php if ($buscaF !== '' || $segF !== ''): ?><a class="bt" href="?p=fornecedores">Limpar</a><?php endif ?></div>
+  </form>
+  <p class="small"><?= count($lsF) === $totF ? $totF . ' fornecedor(es).' : count($lsF) . ' de ' . $totF . ' fornecedor(es).' ?></p>
+  <div class="forn-grid">
+  <?php foreach ($lsF as $f): $tel = (string)$f['telefone']; $wa = forn_whats($tel); ?>
+    <div class="card forn">
+      <div class="row" style="justify-content:space-between;align-items:flex-start"><b class="forn-nome"><?= h($f['empresa']) ?></b><?php if ($f['segmento'] !== ''): ?><span class="pill mu"><?= h($f['segmento']) ?></span><?php endif ?></div>
+      <?php if ($f['materiais'] !== ''): ?><p><span class="small">Bom de preço em</span><br><?= h($f['materiais']) ?></p><?php endif ?>
+      <p><span class="small">Vendedor</span><br><?= $f['vendedor'] !== '' ? h($f['vendedor']) : '<span class="small">não informado</span>' ?><?= $tel !== '' ? ' · <b class="n">' . h(forn_fone_txt($tel)) . '</b>' : '' ?></p>
+      <?php if ($f['obs'] !== ''): ?><p class="small"><?= h($f['obs']) ?></p><?php endif ?>
+      <div class="row noprint"><?php if ($tel !== ''): ?><a class="bt" href="tel:<?= h($tel) ?>">Ligar</a><?php endif ?><?php if ($wa !== ''): ?><a class="bt" href="<?= h($wa) ?>" target="_blank" rel="noopener">WhatsApp</a><?php endif ?>
+        <?php if ($podeCadF): ?><a class="bt" href="<?= h($voltaF) ?>&amp;editar=<?= (int)$f['id'] ?>#form-forn">Corrigir</a><form method="post" action="<?= h($voltaF) ?>" class="in" onsubmit="return confirm('Excluir o fornecedor <?= h(addslashes($f['empresa'])) ?>?')"><?= csrf_campo() ?><input type="hidden" name="id" value="<?= (int)$f['id'] ?>"><button class="del" name="acao" value="forn_excluir">Excluir</button></form><?php endif ?></div>
+    </div>
+  <?php endforeach ?>
+  </div>
+  <?php if (!$lsF): ?><div class="msg">Nenhum fornecedor encontrado com essa busca.</div><?php endif ?>
   <?php endif ?>
 
 <?php elseif (in_array($p, ['dre', 'dre_altas', 'dre_sim', 'dre_cfg'], true)):
