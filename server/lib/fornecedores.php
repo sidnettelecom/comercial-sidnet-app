@@ -18,12 +18,15 @@ function forn_tabela(): void
         materiais TEXT NOT NULL DEFAULT '',    -- no que é bom de preço (principais materiais)
         vendedor TEXT NOT NULL DEFAULT '',
         telefone TEXT NOT NULL DEFAULT '',     -- só os números
+        email TEXT NOT NULL DEFAULT '',
         obs TEXT NOT NULL DEFAULT '',
         cadastrado_por TEXT NOT NULL DEFAULT '',
         criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
         alterado_em TEXT NOT NULL DEFAULT ''
     );
     SQL);
+    $cols = array_column(db()->query('PRAGMA table_info(fornecedores)')->fetchAll(), 'name');
+    if (!in_array('email', $cols, true)) db()->exec("ALTER TABLE fornecedores ADD COLUMN email TEXT NOT NULL DEFAULT ''"); // desde 2026-12-02
 }
 
 /** Tira acento e põe em minúsculas, para a busca achar "cabo" em "CABO" e "conector" em "Conectôr". */
@@ -44,7 +47,7 @@ function forn_lista(string $busca = '', string $segmento = ''): array
     $r = [];
     foreach (db()->query('SELECT * FROM fornecedores ORDER BY empresa COLLATE NOCASE, id') as $f) {
         if ($segmento !== '' && forn_norm($f['segmento']) !== forn_norm($segmento)) continue;
-        $tudo = forn_norm(implode(' ', [$f['empresa'], $f['segmento'], $f['materiais'], $f['vendedor'], $f['telefone'], $f['obs']]));
+        $tudo = forn_norm(implode(' ', [$f['empresa'], $f['segmento'], $f['materiais'], $f['vendedor'], $f['telefone'], $f['email'], $f['obs']]));
         foreach ($palavras as $p) if (!str_contains($tudo, $p)) continue 2;
         $r[] = $f;
     }
@@ -94,6 +97,15 @@ function forn_whats(string $d): string
     return strlen($d) >= 12 ? 'https://wa.me/' . $d : '';
 }
 
+/** E-mail em minúsculas; vazio é aceito. */
+function forn_email(string $e): string
+{
+    $e = mb_strtolower(trim($e), 'UTF-8');
+    if ($e === '') return '';
+    if (strlen($e) > 120 || !filter_var($e, FILTER_VALIDATE_EMAIL)) throw new RuntimeException('E-mail inválido. Ex.: vendas@empresa.com.br');
+    return $e;
+}
+
 /** Cadastra (id 0) ou corrige. Devolve o id. */
 function forn_salvar(array $f, int $id, string $quem): int
 {
@@ -105,15 +117,16 @@ function forn_salvar(array $f, int $id, string $quem): int
         'materiais' => mb_substr(trim((string)($f['materiais'] ?? '')), 0, 500),
         'vendedor' => mb_substr(trim((string)($f['vendedor'] ?? '')), 0, 80),
         'telefone' => forn_fone((string)($f['telefone'] ?? '')),
+        'email' => forn_email((string)($f['email'] ?? '')),
         'obs' => mb_substr(trim((string)($f['obs'] ?? '')), 0, 300),
     ];
     if ($id) {
         if (!forn_um($id)) throw new RuntimeException('Fornecedor não encontrado.');
-        db()->prepare("UPDATE fornecedores SET empresa = ?, segmento = ?, materiais = ?, vendedor = ?, telefone = ?, obs = ?, alterado_em = datetime('now', 'localtime') WHERE id = ?")
+        db()->prepare("UPDATE fornecedores SET empresa = ?, segmento = ?, materiais = ?, vendedor = ?, telefone = ?, email = ?, obs = ?, alterado_em = datetime('now', 'localtime') WHERE id = ?")
             ->execute([...array_values($v), $id]);
         return $id;
     }
-    db()->prepare('INSERT INTO fornecedores (empresa, segmento, materiais, vendedor, telefone, obs, cadastrado_por) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    db()->prepare('INSERT INTO fornecedores (empresa, segmento, materiais, vendedor, telefone, email, obs, cadastrado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         ->execute([...array_values($v), $quem]);
     return (int)db()->lastInsertId();
 }

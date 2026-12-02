@@ -1358,7 +1358,7 @@ td.ok{color:var(--ok)}a.bt.pri{background:var(--g-btn);color:#fff;border:0}a.bt.
 .aud td.et a{display:inline-block;margin:3px 8px 0 0;font-weight:700;color:var(--brand);text-decoration:none}
 .aud-fim{margin-top:12px;display:grid;gap:8px}.aud-fim p{margin:0}.aud-fim .q{color:#b45309}
 .rec-form [hidden]{display:none}
-.forn-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:12px}.forn{display:grid;gap:8px;align-content:start}.forn p{margin:0}.forn-nome{font-size:16px}
+.forn-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:12px}.forn{display:grid;gap:8px;align-content:start}.forn p{margin:0}.forn-nome{font-size:16px}.forn-mail{overflow-wrap:anywhere}
 input.val{width:96px;text-align:right}
 th.c,td.c{text-align:center}
 .dre-t tr.grp td{font-weight:700}.dre-t tr.sub td:first-child{padding-left:28px}.dre-t tr.sub td{color:var(--muted)}.dre-t tr.sub td a{color:var(--ink);text-decoration:none}.dre-t tr.sub td a:hover{text-decoration:underline}
@@ -3779,6 +3779,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     <label class="larga">Bom de preço em (principais materiais)<input name="f[materiais]" value="<?= $vF('materiais') ?>" maxlength="500" placeholder="ex.: cabo drop, CTO, conectores, ONU"></label>
     <label>Nome do vendedor<input name="f[vendedor]" value="<?= $vF('vendedor') ?>" maxlength="80" placeholder="ex.: Carlos"></label>
     <label>Telefone de contato<input name="f[telefone]" value="<?= h(forn_fone_txt((string)($editF['telefone'] ?? ''))) ?>" type="tel" inputmode="tel" maxlength="20" placeholder="(31) 99999-9999"></label>
+    <label>E-mail de contato da empresa<input name="f[email]" value="<?= $vF('email') ?>" type="email" inputmode="email" autocapitalize="none" maxlength="120" placeholder="vendas@empresa.com.br"></label>
     <label class="larga">Observação<input name="f[obs]" value="<?= $vF('obs') ?>" maxlength="300" placeholder="ex.: entrega em 2 dias, pedido mínimo R$ 500"></label>
     <datalist id="forn-segs"><?php foreach ($segsF as $sg): ?><option value="<?= h($sg) ?>"><?php endforeach ?></datalist>
     <div class="larga row"><button class="pri" name="acao" value="forn_salvar"><?= $origF ? 'Salvar' : 'Cadastrar fornecedor' ?></button><?php if ($totF): ?><a href="<?= h($voltaF) ?>">Cancelar</a><?php endif ?></div>
@@ -3787,7 +3788,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
   <?php if (!$totF && !$podeCadF): ?><div class="msg">Nenhum fornecedor cadastrado ainda.</div><?php endif ?>
   <?php if ($totF): ?>
   <form method="get" class="card rec-form noprint"><input type="hidden" name="p" value="fornecedores">
-    <label>Procurar<input type="search" name="q" value="<?= h($buscaF) ?>" placeholder="empresa, material, vendedor..."></label>
+    <label>Procurar<input type="search" name="q" value="<?= h($buscaF) ?>" placeholder="empresa, material, vendedor, e-mail..."></label>
     <?php if ($segsF): ?><label>Segmento<select name="seg" data-auto><option value="">Todos</option><?php foreach ($segsF as $sg): ?><option value="<?= h($sg) ?>" <?= forn_norm($sg) === forn_norm($segF) ? 'selected' : '' ?>><?= h($sg) ?></option><?php endforeach ?></select></label><?php endif ?>
     <div class="row"><button class="pri">Procurar</button><?php if ($buscaF !== '' || $segF !== ''): ?><a class="bt" href="?p=fornecedores">Limpar</a><?php endif ?></div>
   </form>
@@ -3798,8 +3799,9 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
       <div class="row" style="justify-content:space-between;align-items:flex-start"><b class="forn-nome"><?= h($f['empresa']) ?></b><?php if ($f['segmento'] !== ''): ?><span class="pill mu"><?= h($f['segmento']) ?></span><?php endif ?></div>
       <?php if ($f['materiais'] !== ''): ?><p><span class="small">Bom de preço em</span><br><?= h($f['materiais']) ?></p><?php endif ?>
       <p><span class="small">Vendedor</span><br><?= $f['vendedor'] !== '' ? h($f['vendedor']) : '<span class="small">não informado</span>' ?><?= $tel !== '' ? ' · <b class="n">' . h(forn_fone_txt($tel)) . '</b>' : '' ?></p>
+      <?php if ($f['email'] !== ''): ?><p><span class="small">E-mail</span><br><a href="mailto:<?= h($f['email']) ?>" class="forn-mail"><?= h($f['email']) ?></a></p><?php endif ?>
       <?php if ($f['obs'] !== ''): ?><p class="small"><?= h($f['obs']) ?></p><?php endif ?>
-      <div class="row noprint"><?php if ($tel !== ''): ?><a class="bt" href="tel:<?= h($tel) ?>">Ligar</a><?php endif ?><?php if ($wa !== ''): ?><a class="bt" href="<?= h($wa) ?>" target="_blank" rel="noopener">WhatsApp</a><?php endif ?>
+      <div class="row noprint"><?php if ($tel !== ''): ?><a class="bt" href="tel:<?= h($tel) ?>">Ligar</a><?php endif ?><?php if ($wa !== ''): ?><a class="bt" href="<?= h($wa) ?>" target="_blank" rel="noopener">WhatsApp</a><?php endif ?><?php if ($f['email'] !== ''): ?><a class="bt" href="mailto:<?= h($f['email']) ?>">E-mail</a><?php endif ?>
         <?php if ($podeCadF): ?><a class="bt" href="<?= h($voltaF) ?>&amp;editar=<?= (int)$f['id'] ?>#form-forn">Corrigir</a><form method="post" action="<?= h($voltaF) ?>" class="in" onsubmit="return confirm('Excluir o fornecedor <?= h(addslashes($f['empresa'])) ?>?')"><?= csrf_campo() ?><input type="hidden" name="id" value="<?= (int)$f['id'] ?>"><button class="del" name="acao" value="forn_excluir">Excluir</button></form><?php endif ?></div>
     </div>
   <?php endforeach ?>
