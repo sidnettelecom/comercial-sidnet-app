@@ -2053,21 +2053,27 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
 
 <?php elseif ($p === 'planilha'):
     $plVend = (string)($_GET['vend'] ?? '');
-    $plAbertas = !empty($_GET['abertas']);
+    // mês do pagamento que está sendo conferido: AAAA-MM, 'aberto' (ainda não paga) ou 'todos'; padrão = mês atual
+    $plMes = (string)($_GET['mes'] ?? (!empty($_GET['abertas']) ? 'aberto' : date('Y-m')));
+    if ($plMes !== 'aberto' && $plMes !== 'todos' && !preg_match('/^\d{4}-\d{2}$/', $plMes)) $plMes = date('Y-m');
+    $plFiltra = fn(array $ls) => $plMes === 'todos' ? $ls : array_values(array_filter($ls, fn($l) => $plMes === 'aberto' ? $l['pago_em'] === '' : $l['pago_em'] === $plMes));
     $plTodas = planilha_linhas();
     $plPorVend = [];
     foreach ($plTodas as $l) $plPorVend[$l['vendedor']][] = $l;
     // um vendedor por vez: com todos juntos o formulário passa do limite do PHP (max_input_vars)
     if (!isset($plPorVend[$plVend])) $plVend = (string)(array_key_first($plPorVend) ?? '');
-    $plLinhas = planilha_linhas($plVend, $plAbertas);
+    $plLinhas = $plFiltra(planilha_linhas($plVend));
     $plGrupos = [];
     foreach ($plLinhas as $l) $plGrupos[$l['vendedor']][] = $l;
-    $plTot = planilha_totais($plVend !== '' ? ($plPorVend[$plVend] ?? []) : $plTodas);
+    $plTot = planilha_totais($plFiltra($plVend !== '' ? ($plPorVend[$plVend] ?? []) : $plTodas));
+    $plMesTxt = $plMes === 'todos' ? 'todos os meses' : ($plMes === 'aberto' ? 'ainda não paga' : 'paga em ' . mes_nome($plMes));
+    $plMesesPagos = array_unique(array_merge([date('Y-m')], array_filter(array_column($plTodas, 'pago_em'))));
+    rsort($plMesesPagos);
     $plIni = min(array_merge([date('Y-m')], array_filter(array_column($plTodas, 'pago_em'))));
     $plOp = [];
     for ($m = mes_soma($plIni, -1); $m <= mes_soma(date('Y-m'), 1); $m = mes_soma($m, 1)) $plOp[] = $m;
     $plPagas = planilha_pagas_por_mes();
-    $plQs = fn(array $mais) => '?' . http_build_query(array_filter(array_merge(['p' => 'planilha', 'vend' => $plVend, 'abertas' => $plAbertas ? 1 : null], $mais), fn($v) => $v !== null && $v !== ''));
+    $plQs = fn(array $mais) => '?' . http_build_query(array_filter(array_merge(['p' => 'planilha', 'vend' => $plVend, 'mes' => $plMes], $mais), fn($v) => $v !== null && $v !== ''));
     $plSelPaga = function (string $nome, string $atual) use ($plOp): string {
         $o = '<select name="' . $nome . '" aria-label="Comissão paga em"><option value="">Não paga</option>';
         foreach ($plOp as $om) $o .= '<option value="' . $om . '"' . ($atual === $om ? ' selected' : '') . '>' . h(mes_nome($om)) . '</option>';
@@ -2078,7 +2084,8 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     <?php if ($plTodas): ?>
     <form method="get" class="row filtros"><input type="hidden" name="p" value="planilha">
       <select name="vend" aria-label="Vendedor"><?php foreach (array_keys($plPorVend) as $vn): ?><option value="<?= h($vn) ?>" <?= $vn === $plVend ? 'selected' : '' ?>><?= h($vn) ?></option><?php endforeach ?></select>
-      <label><input type="checkbox" name="abertas" value="1" <?= $plAbertas ? 'checked' : '' ?>> só o que falta pagar</label>
+      <label>Comissão <select name="mes" aria-label="Mês do pagamento"><?php foreach ($plMesesPagos as $om): ?><option value="<?= h($om) ?>" <?= $plMes === $om ? 'selected' : '' ?>>paga em <?= h(mes_nome($om)) ?></option><?php endforeach ?>
+        <option value="aberto" <?= $plMes === 'aberto' ? 'selected' : '' ?>>ainda não paga</option><option value="todos" <?= $plMes === 'todos' ? 'selected' : '' ?>>todos os meses</option></select></label>
       <button class="pri">Filtrar</button></form>
     <?php endif ?>
     <details <?= $plTodas ? '' : 'open' ?> style="margin-top:10px"><summary><b><?= $plTodas ? 'Importar de novo' : 'Importar a planilha' ?></b></summary>
@@ -2088,10 +2095,10 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
         <button class="pri">Importar</button><span class="small">Arquivo comissoes-planilha.csv, feito a partir do CONTROLE_COMERCIAL.xlsm.</span></form></details>
   </div>
   <?php if ($plTodas): ?>
-  <div class="card tw vds"><h2>Por vendedor</h2>
+  <div class="card tw vds"><h2>Por vendedor <span class="small">· comissão <?= h($plMesTxt) ?></span></h2>
     <table>
       <tr><th>Vendedor</th><th class="n">Vendas</th><th class="n">Upgrades</th><th class="n">Comissão total</th><th class="n">Já paga</th><th class="n">Falta pagar</th><th>Situação</th></tr>
-      <?php foreach ($plPorVend as $vn => $ls): $t = planilha_totais($ls); $nv = count(array_filter($ls, fn($l) => $l['tipo'] === 'venda')); ?>
+      <?php foreach ($plPorVend as $vn => $lsTudo): $ls = $plFiltra($lsTudo); $t = planilha_totais($ls); $nv = count(array_filter($ls, fn($l) => $l['tipo'] === 'venda')); ?>
       <tr class="<?= $vn === $plVend ? 'sel' : '' ?>"><td><a href="<?= h($plQs(['vend' => $vn])) ?>"><b><?= h($vn) ?></b></a></td>
         <td class="n"><?= $nv ?></td><td class="n"><?= count($ls) - $nv ?></td>
         <td class="n"><b>R$ <?= brl(number_format($t['total'], 2, '.', '')) ?></b></td>
@@ -2101,7 +2108,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
       <?php endforeach ?>
     </table></div>
   <div class="kpis">
-    <div><b><?= $plTot['n'] ?></b><span>linhas<?= $plVend !== '' ? ' · ' . h($plVend) : '' ?></span></div>
+    <div><b><?= $plTot['n'] ?></b><span>linhas<?= $plVend !== '' ? ' · ' . h($plVend) : '' ?> · <?= h($plMesTxt) ?></span></div>
     <div class="ok"><b>R$ <?= brl(number_format($plTot['pago'], 2, '.', '')) ?></b><span>já pago</span></div>
     <div class="q"><b>R$ <?= brl(number_format($plTot['falta'], 2, '.', '')) ?></b><span>falta pagar · <?= $plTot['abertas'] ?> em aberto</span></div>
     <div><b><?= $plTot['semvalor'] ?></b><span>sem valor na planilha</span></div>
