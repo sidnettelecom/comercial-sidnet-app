@@ -1214,7 +1214,8 @@ th{background:transparent}tr:hover td{background:color-mix(in srgb,var(--brand) 
 @media (prefers-color-scheme:dark){.com .lg.mes2{background:#172a46}.com .lg.paga{background:#12321f}.com .lg.atrasou{background:#2b2f36}.com .lg.apagar{background:#3a3210}.com .lg.naopagou{background:#3b2412}}
 /* PLANILHA-TEMP */ .pl table{min-width:1150px}.pl select{min-width:140px}.pl input.obs{width:180px}
 .com tr.apagar td{background:#fef9c3}
-.com tr.duplicada td{background:#7f1d1d;color:#fff}.com tr.duplicada td .small,.com tr.duplicada td b{color:#fff}.com .lg.duplicada{background:#7f1d1d;color:#fff}
+.com tr.duplicada td{background:#ede9fe}.com .lg.duplicada{background:#ede9fe;color:#5b21b6;font-weight:600}.com tr.duplicada .dup{color:#5b21b6}
+@media (prefers-color-scheme:dark){.com tr.duplicada td{background:#2e2350}.com .lg.duplicada{background:#2e2350;color:#ddd6fe}.com tr.duplicada .dup{color:#ddd6fe}}
 .com .dup{display:block;margin-top:4px;font-size:12px;line-height:1.35}.com .dup label{display:inline-flex;gap:4px;align-items:center;margin-top:2px;font-weight:600;cursor:pointer}
 @media (prefers-color-scheme:dark){.com tr.apagar td{background:#3a3210}}
 .com .salvar{position:sticky;bottom:0;display:flex;gap:12px;justify-content:flex-end;align-items:center;padding:12px 0 2px;background:var(--surface)}
@@ -1908,7 +1909,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
         <td class="n">R$ <?= brl(number_format($t['paga'], 2, '.', '')) ?></td>
         <td class="n">R$ <?= brl(number_format($t['apagar'], 2, '.', '')) ?></td>
         <td class="n">R$ <?= brl(number_format($t['espera'], 2, '.', '')) ?></td>
-        <td class="small"><?= $t['abertas'] ? $t['abertas'] . ' em aberto' : 'tudo pago' ?><?= $t['semvalor'] ? ' · ' . $t['semvalor'] . ' sem valor' : '' ?><?= $t['dup'] ? ' · <b style="color:#991b1b">' . $t['dup'] . ' possível duplicada' . ($t['dup'] > 1 ? 's' : '') . '</b>' : '' ?></td>
+        <td class="small"><?= $t['abertas'] ? $t['abertas'] . ' em aberto' : 'tudo pago' ?><?= $t['semvalor'] ? ' · ' . $t['semvalor'] . ' sem valor' : '' ?><?= $t['dup'] ? ' · <b style="color:#6d28d9">' . $t['dup'] . ' possível duplicada' . ($t['dup'] > 1 ? 's' : '') . '</b>' : '' ?></td>
       </tr>
       <?php endforeach ?>
       <?php if (!$porVend): ?><tr><td colspan="9" class="small">Nenhuma venda nesse mês com esses filtros.</td></tr><?php endif ?>
