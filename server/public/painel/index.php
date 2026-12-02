@@ -1205,7 +1205,13 @@ th{background:transparent}tr:hover td{background:color-mix(in srgb,var(--brand) 
 .mes table.det{margin:6px 0 14px;font-size:13px;min-width:640px}.mes table.det td,.mes table.det th{padding:7px 8px}
 .mes-t{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 @media (max-width:900px){.mes-h{display:none}.mes-l{grid-template-columns:1fr 1fr;row-gap:4px}.mes-l>.quem,.mes-t>span:first-child{grid-column:1/-1}.mes-l>span[data-r]{text-align:left;font-size:13px}.mes-l>span[data-r]::before{content:attr(data-r) ": ";color:var(--muted)}}
-.com tr.paga td{background:color-mix(in srgb,var(--ok-bg) 70%,transparent)}
+.com tr.paga td{background:#dcfce7}.com tr.parcial td{background:#dbeafe}.com tr.atrasou td{background:#e5e7eb}.com tr.naopagou td{background:#ffedd5}
+.com tr.naopagou td b,.com tr.naopagou td.small,.com tr.naopagou td .small,.com tr.naopagou td input:not([type=date]){text-decoration:line-through;text-decoration-color:#c2410c}
+@media (prefers-color-scheme:dark){.com tr.paga td{background:#12321f}.com tr.parcial td{background:#172a46}.com tr.atrasou td{background:#2b2f36}.com tr.naopagou td{background:#3b2412}}
+.com label.sub:has(input:disabled){display:none}.com label.sub{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px;color:var(--muted);white-space:nowrap}.com label.sub input[type=date]{width:128px;height:28px}.com label.sub .rs input{width:90px;height:28px}.com label.sub select{height:28px}
+.com .legenda{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-bottom:10px}.com .lg{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--surface)}
+.com .lg.parcial{background:#dbeafe}.com .lg.paga{background:#dcfce7}.com .lg.atrasou{background:#e5e7eb}.com .lg.apagar{background:#fef9c3}.com .lg.naopagou{background:#ffedd5;text-decoration:line-through;text-decoration-color:#c2410c}
+@media (prefers-color-scheme:dark){.com .lg.parcial{background:#172a46}.com .lg.paga{background:#12321f}.com .lg.atrasou{background:#2b2f36}.com .lg.apagar{background:#3a3210}.com .lg.naopagou{background:#3b2412}}
 /* PLANILHA-TEMP */ .pl table{min-width:1150px}.pl select{min-width:140px}.pl input.obs{width:180px}
 .com tr.apagar td{background:#fef9c3}
 @media (prefers-color-scheme:dark){.com tr.apagar td{background:#3a3210}}
@@ -1953,14 +1959,15 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     <div><b>R$ <?= brl(number_format($tot['espera'], 2, '.', '')) ?></b><span>esperando o cliente<?= $tot['semvalor'] ? ' · ' . $tot['semvalor'] . ' sem valor' : '' ?></span></div>
   </div>
   <form method="post" class="card tw com"><?= csrf_campo() ?><input type="hidden" name="acao" value="comissoes_salvar">
+    <div class="legenda"><span class="small">Cores (quando vale mais de uma, ganha a primeira):</span><?php foreach (COMISSAO_SITUACOES as $sk => $st): ?><span class="lg <?= $sk ?>"><?= h($st) ?></span><?php endforeach ?><span class="lg">Branco: boleto a vencer</span></div>
     <table>
       <tr><th>ID cliente IXC</th><th>Cliente</th><th>Tipo</th><th>Plano</th><th>Valor do plano</th><th>Vencimento do boleto</th><th>Instalação</th><th>Roteador</th><th>Comissão</th><th>Cliente pagou?</th><th>Comissão paga em</th></tr>
       <?php foreach ($grupos as $vid => $doVend): $gt = comissoes_totais($doVend); ?>
       <tr class="vend-h"><td colspan="11"><b><?= h($doVend[0]['vendedor']) ?></b>
         <span><?= $gt['n'] ?> venda<?= $gt['n'] === 1 ? '' : 's' ?> · comissão R$ <?= brl(number_format($gt['total'], 2, '.', '')) ?> · paga R$ <?= brl(number_format($gt['paga'], 2, '.', '')) ?> · a pagar R$ <?= brl(number_format($gt['apagar'], 2, '.', '')) ?> · esperando R$ <?= brl(number_format($gt['espera'], 2, '.', '')) ?></span>
         <?php if (!$filtro['vend']): ?><a href="<?= h($qs(['vend' => $vid])) ?>">Conferir só este vendedor</a><?php endif ?></td></tr>
-      <?php foreach ($doVend as $l): $k = 'c[' . (int)$l['id'] . ']'; $cls = $l['pago_em'] !== '' ? 'paga' : ($l['cliente_pagou'] === 'S' ? 'apagar' : ''); ?>
-      <tr class="<?= $cls ?>">
+      <?php foreach ($doVend as $l): $k = 'c[' . (int)$l['id'] . ']'; $cls = $l['situacao']; ?>
+      <tr class="<?= $cls ?>"<?= $cls !== '' ? ' title="' . h(COMISSAO_SITUACOES[$cls]) . '"' : '' ?>>
         <td><input name="<?= $k ?>[ixc_cliente]" value="<?= h($l['ixc_cliente']) ?>" size="7" inputmode="numeric" aria-label="ID do cliente no IXC"></td>
         <td><b><?= h($l['nome']) ?></b><br><span class="small">venda <?= h(date('d/m', strtotime($l['recebido_em']))) ?> · <?= h($l['cpf']) ?></span></td>
         <td><span class="tp tp-<?= h($l['tipo']) ?>"><?= h(COMISSAO_TIPOS[$l['tipo']] ?? $l['tipo']) ?></span></td>
@@ -1971,8 +1978,14 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
         <td><span class="rs"><input name="<?= $k ?>[roteador]" value="<?= h(brl($l['roteador'])) ?>" size="6" inputmode="decimal" placeholder="0,00" aria-label="Valor do roteador"></span></td>
         <td><span class="rs"><input name="<?= $k ?>[valor]" value="<?= h(brl($l['valor'])) ?>" size="6" inputmode="decimal" placeholder="0,00" aria-label="Valor da comissão" class="forte"></span><?php if ($l['valor_auto'] !== ''): ?><input type="hidden" name="<?= $k ?>[valor_auto]" value="<?= h($l['valor_auto']) ?>"><?php endif ?>
           <?php if ($l['pct'] !== null): ?><br><span class="small" title="<?= $l['auto'] ? 'Calculado pela meta do mês. Muda sozinho se a meta mudar, até ser paga.' : 'Valor digitado. Pela meta seria R$ ' . h(brl($l['valor_auto'])) ?>"><?= h(pct_txt($l['pct'])) ?><?= $l['tipo'] === 'upgrade' ? ' do que subiu' : '' ?><?= $l['auto'] ? ' · meta' : ' · digitado' ?></span><?php endif ?></td>
-        <td><select name="<?= $k ?>[cliente_pagou]" aria-label="Cliente pagou"><option value="">A vencer</option><option value="S" <?= $l['cliente_pagou'] === 'S' ? 'selected' : '' ?>>Sim</option><option value="N" <?= $l['cliente_pagou'] === 'N' ? 'selected' : '' ?>>Não</option></select></td>
+        <?php $cpEm = preg_match('/^\d{4}-\d{2}-\d{2}$/', $l['cliente_pagou_em']) ? $l['cliente_pagou_em'] : ''; ?>
+        <td><select name="<?= $k ?>[cliente_pagou]" aria-label="Cliente pagou"><option value="">A vencer</option><option value="S" <?= $l['cliente_pagou'] === 'S' ? 'selected' : '' ?>>Sim</option><option value="N" <?= $l['cliente_pagou'] === 'N' ? 'selected' : '' ?>>Não</option></select>
+          <label class="sub">pagou em <input type="date" class="pg-em" name="<?= $k ?>[cliente_pagou_em]" value="<?= h($cpEm) ?>" <?= $l['cliente_pagou'] === 'S' ? '' : 'disabled' ?> title="Dia em que o cliente pagou (vem do IXC). Do <?= COMISSAO_MESES_ATRASO ?>º mês depois da venda em diante a linha fica cinza." aria-label="Dia em que o cliente pagou"></label></td>
         <td><select name="<?= $k ?>[pago_em]" aria-label="Comissão paga em"><option value="">Não paga</option><?php foreach ($opMeses as $om): ?><option value="<?= $om ?>" <?= $l['pago_em'] === $om ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endforeach ?></select>
+          <label class="sub">pago <span class="rs"><input class="pg-v" name="<?= $k ?>[pago_valor]" value="<?= h(brl($l['pago_valor'])) ?>" inputmode="decimal" placeholder="tudo" <?= $l['pago_em'] === '' ? 'disabled' : '' ?> title="Pagou só uma parte? Digite quanto pagou. Em branco = pagou tudo." aria-label="Quanto da comissão foi pago"></span></label>
+          <?php if ($l['pago_valor'] !== '' && $l['pago_em'] !== ''): $faltaC = comissao_falta(['resto_em' => ''] + $l); ?>
+          <label class="sub">resto<?= $faltaC > 0 ? ' R$ ' . h(brl(number_format($faltaC, 2, '.', ''))) : '' ?> <select name="<?= $k ?>[resto_em]" aria-label="Resto da comissão pago em"><option value="">falta pagar</option><?php foreach ($opMeses as $om): if ($om < $l['pago_em']) continue; ?><option value="<?= $om ?>" <?= $l['resto_em'] === $om ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endforeach ?></select></label>
+          <?php endif ?>
           <input type="hidden" name="<?= $k ?>[obs]" value="<?= h($l['obs']) ?>"></td>
       </tr>
       <?php endforeach ?>
@@ -1981,6 +1994,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     </table>
     <?php if ($linhas): ?><div class="salvar"><span class="small">Mudou alguma coisa? Salve antes de trocar de mês ou de vendedor.</span><button class="pri">Salvar comissões</button></div><?php endif ?>
   </form>
+  <script src="/painel/comissoes.js?v=1" defer></script>
   <div class="card tw"><form method="get" class="row"><input type="hidden" name="p" value="comissoes"><input type="hidden" name="mes" value="<?= h($mes) ?>">
       <h2 style="margin:0">Pago aos vendedores em</h2>
       <select name="pago" aria-label="Mês do pagamento"><?php for ($i = -1; $i <= 12; $i++): $om = mes_soma($mesAtual, -$i); ?><option value="<?= $om ?>" <?= $om === $pagoMes ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endfor ?></select>
