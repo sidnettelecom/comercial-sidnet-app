@@ -23,6 +23,8 @@ function recibos_tabela(): void
 {
     $novo = !db()->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recibos_cpf'")->fetchColumn();
     db()->exec("CREATE TABLE IF NOT EXISTS recibos_cpf (chave TEXT PRIMARY KEY, nome TEXT NOT NULL, cpf TEXT NOT NULL DEFAULT '')");
+    // mesma pessoa com nomes diferentes nas áreas (ex.: "LAIS FREITAS" na comissão e "LAIS GOMES FREITAS" no RH): de => para
+    db()->exec("CREATE TABLE IF NOT EXISTS recibos_apelido (de TEXT PRIMARY KEY, para TEXT NOT NULL, nome TEXT NOT NULL)");
     // valor final arredondado à mão: vale só enquanto o total calculado for o mesmo de quando foi digitado (base)
     db()->exec("CREATE TABLE IF NOT EXISTS recibos_ajuste (mes TEXT NOT NULL, chave TEXT NOT NULL, base REAL NOT NULL, final REAL NOT NULL, por TEXT NOT NULL DEFAULT '', em TEXT NOT NULL DEFAULT '', PRIMARY KEY (mes, chave))");
     // o recibo do RH saía do Fechamento: quem tinha esse acesso passa a ter Recibos → RH (uma vez só)
@@ -70,9 +72,11 @@ function recibos_cpf_salvar(array $lista): int
 function recibos_partes(string $mes, array $origens): array
 {
     $p = [];
-    $add = function (string $nome, string $o, bool $pago, string $texto, float $v) use (&$p) {
+    $ap = recibos_apelidos();
+    $add = function (string $nome, string $o, bool $pago, string $texto, float $v) use (&$p, $ap) {
         if ($v <= 0 || trim($nome) === '') return;
         $k = recibo_chave($nome);
+        if (isset($ap[$k])) { $nome = $ap[$k]['nome']; $k = $ap[$k]['para']; }
         $x = &$p[$k . '|' . $o . '|' . (int)$pago];
         $x ??= ['chave' => $k, 'nome' => up($nome), 'o' => $o, 'pago' => $pago, 'ls' => [], 'tot' => 0.0];
         $x['ls'][$texto] = ($x['ls'][$texto] ?? [0, 0.0]);
@@ -121,7 +125,7 @@ function recibos_partes(string $mes, array $origens): array
     // texto final de cada linha: "Venda (14)", "Horas informais 5:30 h", "Sobreaviso 2 dias"
     $horas = $dias = [];
     if (in_array('rh', $origens, true)) {
-        foreach (rh_totais($mes) as $r) { $k = recibo_chave((string)$r['f']['nome']); $horas[$k] = $r['h']; $dias[$k] = $r['dias']; }
+        foreach (rh_totais($mes) as $r) { $k = recibo_chave((string)$r['f']['nome']); $k = $ap[$k]['para'] ?? $k; $horas[$k] = $r['h']; $dias[$k] = $r['dias']; }
     }
     foreach ($p as &$x) {
         $ls = [];
@@ -167,8 +171,39 @@ function recibos_por_pessoa(array $partes, array $cpfs, string $mes = ''): array
         usort($r['origens'], fn($a, $b) => $ordem[$a] <=> $ordem[$b]);
     }
     unset($r);
-    uasort($out, fn($a, $b) => strcmp($a['nome'], $b['nome']));
+    uasort($out, fn($a, $b) => strcmp($a['chave'], $b['chave'])); // ordem alfabética sem acento e sem maiúscula/minúscula
     return $mes !== '' ? recibos_aplicar_ajuste($mes, $out) : $out;
+}
+
+/** [chave de => ['para' => chave, 'nome' => nome que fica]] */
+function recibos_apelidos(): array
+{
+    recibos_tabela();
+    $out = [];
+    foreach (db()->query('SELECT de, para, nome FROM recibos_apelido') as $r) $out[$r['de']] = ['para' => $r['para'], 'nome' => $r['nome']];
+    return $out;
+}
+
+/** Junta o nome $de no nome $para: o recibo sai num só, com o nome $para. */
+function recibos_juntar(string $de, string $para): void
+{
+    recibos_tabela();
+    $kd = recibo_chave($de);
+    $kp = recibo_chave($para);
+    if ($kd === '' || $kp === '' || $kd === $kp) throw new RuntimeException('Escolha dois nomes diferentes.');
+    $ap = recibos_apelidos();
+    if (isset($ap[$kp])) { $para = $ap[$kp]['nome']; $kp = $ap[$kp]['para']; } // o destino já foi juntado em outro
+    if ($kd === $kp) throw new RuntimeException('Esses nomes já estão juntos.');
+    $up = db()->prepare('INSERT INTO recibos_apelido (de, para, nome) VALUES (?,?,?) ON CONFLICT(de) DO UPDATE SET para = excluded.para, nome = excluded.nome');
+    $up->execute([$kd, $kp, up($para)]);
+    // quem apontava para $de passa a apontar para $para
+    db()->prepare('UPDATE recibos_apelido SET para = ?, nome = ? WHERE para = ?')->execute([$kp, up($para), $kd]);
+}
+
+function recibos_separar(string $de): void
+{
+    recibos_tabela();
+    db()->prepare('DELETE FROM recibos_apelido WHERE de = ?')->execute([recibo_chave($de)]);
 }
 
 /** [chave => ['base', 'final']] do mês */
