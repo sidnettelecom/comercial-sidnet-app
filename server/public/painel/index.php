@@ -156,7 +156,7 @@ const PERM_ACOES = [
     'inst_servicos_salvar' => 'inst.com', 'inst_com_salvar' => 'inst.com', 'inst_pagar' => 'inst.com',
     'inst_imp_puxar' => 'inst.lista', 'inst_imp_cfg' => 'inst.lista', 'inst_ajudante' => 'inst.analise', 'inst_an_decidir' => 'inst.analise', 'inst_an_consultar' => 'inst.analise', 'inst_an_cfg' => 'inst.analise', 'inst_an_assuntos' => '',
     'rh_lanc_salvar' => 'rh.lanc', 'rh_lanc_excluir' => 'rh.lanc', 'rh_func_salvar' => 'rh.func', 'rh_func_ativo' => 'rh.func', 'rh_pagar' => 'rh.fecha', 'rh_sobre_salvar' => 'rh.lanc',
-    'recibos_cpf' => 'recibos', 'recibos_ixc' => 'recibos.ixc', 'audit_ok' => 'recibos.audit',
+    'recibos_cpf' => 'recibos', 'recibos_ajuste' => 'recibos', 'recibos_ixc' => 'recibos.ixc', 'audit_ok' => 'recibos.audit',
     'colab_buscar' => 'cfg.colab', 'colab_salvar' => 'cfg.colab', 'colab_unir' => 'cfg.colab', 'colab_mostrar' => 'cfg.colab',
     'serv_servico' => 'serv.lanc', 'serv_pagamento' => 'serv.pag', 'serv_excluir' => 'serv', 'serv_audit' => 'serv.audit', 'serv_audit_ok' => 'serv.audit',
     'serv_equipe_salvar' => 'serv.cad', 'serv_equipe_ativo' => 'serv.cad', 'serv_obra_salvar' => 'serv.cad', 'serv_obra_concluir' => 'serv.cad', 'serv_precos_salvar' => 'serv.cad', 'serv_cabos_salvar' => 'serv.cad',
@@ -517,8 +517,9 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             registrar($quem, 'escondeu/mostrou recolhedor', '#' . $id);
             $msg = 'Recolhedor alterado. As O.S antigas dele não mudam.';
         } elseif ($a === 'rec_regra_salvar') {
-            db()->prepare('UPDATE rec_regra SET valor_fin = ?, valor_tec = ?, valor_teste = ?, base = ?, so_funcionando = ? WHERE id = 1')
-                ->execute([dinheiro((string)($_POST['valor_fin'] ?? '')), dinheiro((string)($_POST['valor_tec'] ?? '')), dinheiro((string)($_POST['valor_teste'] ?? '')), ($_POST['base'] ?? '') === 'os' ? 'os' : 'eq', empty($_POST['so_funcionando']) ? 0 : 1]);
+            $fixoN = fn(string $c) => up(preg_replace('/\s+/', ' ', trim((string)($_POST[$c] ?? ''))) ?? '');
+            db()->prepare('UPDATE rec_regra SET valor_fin = ?, valor_tec = ?, valor_teste = ?, base = ?, so_funcionando = ?, fixo_fin = ?, fixo_tec = ?, fixo_teste = ? WHERE id = 1')
+                ->execute([dinheiro((string)($_POST['valor_fin'] ?? '')), dinheiro((string)($_POST['valor_tec'] ?? '')), dinheiro((string)($_POST['valor_teste'] ?? '')), ($_POST['base'] ?? '') === 'os' ? 'os' : 'eq', empty($_POST['so_funcionando']) ? 0 : 1, $fixoN('fixo_fin'), $fixoN('fixo_tec'), $fixoN('fixo_teste')]);
             $mesR = preg_match('/^\d{4}-\d{2}$/', (string)($_POST['mes'] ?? '')) ? (string)$_POST['mes'] : date('Y-m');
             $n = rec_aplicar_regra($mesR, !empty($_POST['sobrescrever']));
             registrar($quem, 'salvou valor padrão do recolhimento', mes_nome($mesR) . " ($n O.S preenchidas)");
@@ -723,6 +724,12 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $ff = rh_funcionario($id);
             registrar($quem, 'desfez pagamento do RH', ($ff['nome'] ?? "#$id") . ' ' . mes_nome($mesP));
             $msg = 'Pagamento desfeito: os lançamentos de ' . mes_nome($mesP) . ' podem ser mudados de novo.';
+        } elseif ($a === 'recibos_ajuste') {
+            $mesAj = rh_mes_ok((string)($_POST['mes'] ?? ''));
+            if ($mesAj === '') throw new RuntimeException('Mês inválido.');
+            $n = recibos_ajuste_salvar($mesAj, (array)($_POST['aj'] ?? []), $quem);
+            if ($n) registrar($quem, 'arredondou valor final de recibo', mes_nome($mesAj) . " ($n pessoa(s))");
+            $msg = $n ? "Valor final salvo ($n). O recibo sai com esse valor e uma linha \"Arredondamento\"." : 'Nenhum valor final mudou.';
         } elseif ($a === 'recibos_cpf') {
             $n = recibos_cpf_salvar((array)($_POST['cpf'] ?? []));
             if ($n) registrar($quem, 'salvou CPF nos recibos', "$n pessoa(s)");
@@ -746,7 +753,7 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $oX = array_values(array_intersect(array_filter(array_keys(RECIBO_ORIGENS), fn($o) => $pode('recibos.' . $o)), (array)($_POST['o'] ?? [])));
             $sitX = in_array($_POST['sit'] ?? '', ['apagar', 'pagos'], true) ? $_POST['sit'] : 'todos';
             $partesX = array_filter(recibos_partes($mesX, $oX), fn($x) => $sitX === 'todos' || ($sitX === 'pagos') === $x['pago']);
-            $pessoasX = array_intersect_key(recibos_por_pessoa($partesX, recibos_cpfs()), array_flip(array_map('strval', (array)($_POST['s'] ?? []))));
+            $pessoasX = array_intersect_key(recibos_por_pessoa($partesX, recibos_cpfs(), $mesX), array_flip(array_map('strval', (array)($_POST['s'] ?? []))));
             if (!$pessoasX) throw new RuntimeException('Marque pelo menos uma pessoa.');
             $rixcRes = rixc_lancar($mesX, array_values($pessoasX), $quem);
             registrar($quem, 'lançou contas a pagar no IXC', mes_nome($mesX) . ': ' . count($rixcRes['ok']) . ' conta(s), ' . count($rixcRes['erro']) . ' erro(s)');
@@ -2449,8 +2456,16 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
       <label>Quem testou R$ <input name="valor_teste" value="<?= h(brl($regraR['valor_teste'] ?? '')) ?>" size="7" inputmode="decimal"></label>
       <select name="base" aria-label="Como conta"><option value="eq">por equipamento</option><option value="os" <?= $regraR['base'] === 'os' ? 'selected' : '' ?>>por O.S</option></select>
       <label><input type="checkbox" name="so_funcionando" value="1" <?= $regraR['so_funcionando'] ? 'checked' : '' ?>> recolhedor não recebe O.S sem funcionar</label>
-      <label><input type="checkbox" name="sobrescrever" value="1"> trocar também os valores já digitados (não conferidos)</label>
-      <button class="pri">Salvar e preencher <?= h(mes_nome($mesR)) ?></button></div>
+      <label><input type="checkbox" name="sobrescrever" value="1"> trocar também os valores já digitados (não conferidos)</label></div>
+    <h2 style="margin-top:14px">Quem faz cada função</h2>
+    <p class="small" style="margin:0 0 8px">Cadastre antes quem recebe cada parte. A comissão das O.S ainda não pagas vai para essa pessoa, não importa quem lançou, recolheu ou testou no sistema. Em branco = quem fez no sistema (ou o técnico da O.S no IXC).</p>
+    <datalist id="rec-pessoas"><?php foreach (rec_pessoas_nomes() as $pn): ?><option value="<?= h($pn) ?>"><?php endforeach ?></datalist>
+    <div class="row">
+      <label>Lança a O.S (financeiro) <input name="fixo_fin" value="<?= h($regraR['fixo_fin'] ?? '') ?>" list="rec-pessoas" size="22" placeholder="quem lançou"></label>
+      <label>Recolhe <input name="fixo_tec" value="<?= h($regraR['fixo_tec'] ?? '') ?>" list="rec-pessoas" size="22" placeholder="técnico da O.S"></label>
+      <label>Testa <input name="fixo_teste" value="<?= h($regraR['fixo_teste'] ?? '') ?>" list="rec-pessoas" size="22" placeholder="quem testou"></label>
+    </div>
+    <div class="row" style="margin-top:10px"><button class="pri">Salvar e preencher <?= h(mes_nome($mesR)) ?></button></div>
   </form>
   <div class="kpis">
     <div class="kpi forte"><span>Total de <?= h(mes_nome($mesR)) ?></span><b><?= $Rr($totR) ?></b><small><?= count($linR) ?> O.S lançadas</small></div>
@@ -2463,7 +2478,9 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
   <?php if ($pesR): ?><div class="rec-pes"><?php foreach ($pesR as $pp): ?>
     <div class="card"><b><?= h($pp['nome']) ?></b><span class="papel"><?= h($pp['papel']) ?></span><span class="tot"><?= $Rr($pp['valor']) ?></span>
       <span class="small"><?= $pp['os'] ?> O.S · <?= $pp['eq'] ?> equipamentos<?= $pp['falta'] > 0 && $pp['falta'] < $pp['valor'] ? ' · falta pagar ' . $Rr($pp['falta']) : ($pp['falta'] <= 0 && $pp['valor'] > 0 ? ' · pago' : '') ?></span>
-      <?php if ($pode('recibos.rec') && trim((string)$pp['nome']) !== ''): ?><a class="bt" style="margin-top:8px;display:inline-flex;align-items:center;height:38px;padding:0 14px;border-radius:12px;font-weight:800;background:var(--g-cta);border:0;color:#1c1203" href="?p=recibos&amp;f=1&amp;mes=<?= h($mesR) ?>&amp;o[]=rec&amp;g=1&amp;s[]=<?= h(urlencode(recibo_chave((string)$pp['nome']))) ?>" title="Só entram as O.S com ✔ salvas">Gerar recibo</a><?php endif ?></div>
+      <span class="small" style="display:block;margin-top:4px">No recibo: <b><?= $Rr($pp['no_recibo']) ?></b> (<?= $pp['conf'] ?> de <?= $pp['os'] ?> O.S com ✔)<?= $pp['valor'] <= 0 ? ' · <span class="q">sem valor: preencha o valor padrão</span>' : '' ?></span>
+      <?php if ($pode('recibos.rec') && trim((string)$pp['nome']) !== '' && $pp['conf'] === 0): ?><span class="small q" style="display:block;margin-top:8px">Para gerar o recibo, marque ✔ nas O.S e clique em "Salvar valores e conferência" lá embaixo.</span>
+      <?php elseif ($pode('recibos.rec') && trim((string)$pp['nome']) !== ''): ?><a class="bt" style="margin-top:8px;display:inline-flex;align-items:center;height:38px;padding:0 14px;border-radius:12px;font-weight:800;background:var(--g-cta);border:0;color:#1c1203" href="?p=recibos&amp;f=1&amp;mes=<?= h($mesR) ?>&amp;o[]=rec&amp;g=1&amp;s[]=<?= h(urlencode(recibo_chave((string)$pp['nome']))) ?>" title="Só entram as O.S com ✔ salvas">Gerar recibo</a><?php endif ?></div>
   <?php endforeach ?></div><?php endif ?>
   <form method="post" action="<?= $linkMes ?>" class="card"><?= csrf_campo() ?><input type="hidden" name="mes" value="<?= h($mesR) ?>">
     <h2>Conferência linha por linha</h2>
@@ -3050,7 +3067,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     $oSel = isset($_GET['f']) ? array_values(array_intersect($oPode, (array)($_GET['o'] ?? []))) : $oPode;
     $sitR = in_array($_GET['sit'] ?? '', ['apagar', 'pagos'], true) ? $_GET['sit'] : 'todos';
     $partesR = array_filter(recibos_partes($mesR, $oSel), fn($x) => $sitR === 'todos' || ($sitR === 'pagos') === $x['pago']);
-    $pessoasR = recibos_por_pessoa($partesR, recibos_cpfs());
+    $pessoasR = recibos_por_pessoa($partesR, recibos_cpfs(), $mesR);
     $gerarR = isset($_GET['g']);
     $selR = $gerarR ? array_map('strval', (array)($_GET['s'] ?? [])) : array_keys($pessoasR);
     $impR = $gerarR ? array_values(array_intersect_key($pessoasR, array_flip($selR))) : [];
@@ -3083,16 +3100,20 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
         <td><b><?= h($r['nome']) ?></b><?= $r['cpf'] !== '' ? '<br><span class="small">CPF ' . h(rh_cpf($r['cpf'])) . '</span>' : '<br><span class="small q">sem CPF</span>' ?></td>
         <td><?php foreach ($r['origens'] as $o): ?><span class="tp o-<?= h($o) ?>"><?= h(RECIBO_ORIGENS[$o]) ?></span> <?php endforeach ?></td>
         <td class="small"><?= h(implode(' · ', array_map(fn($l) => $l[0], $r['ls']))) ?></td>
-        <td class="n r"><b><?= rh_rs($r['tot']) ?></b></td>
+        <td class="n r"><b><?= rh_rs($r['tot']) ?></b><?= $r['ajuste'] === 'ok' && abs($r['tot'] - $r['calc']) > 0.004 ? '<br><span class="small">calculado ' . rh_rs($r['calc']) . '</span>' : ($r['ajuste'] === 'mudou' ? '<br><span class="small q" title="O valor calculado mudou depois do arredondamento: digite de novo">arredondamento perdido</span>' : '') ?>
+          <br><input class="val" form="rcb-aj" name="aj[<?= h($k) ?>][final]" value="<?= $r['ajuste'] === 'ok' ? h(brl(number_format($r['tot'], 2, '.', ''))) : '' ?>" placeholder="valor final" inputmode="decimal" size="8" style="margin-top:4px;width:110px;text-align:right" aria-label="Valor final do recibo de <?= h($r['nome']) ?>"><input type="hidden" form="rcb-aj" name="aj[<?= h($k) ?>][base]" value="<?= number_format($r['calc'], 2, '.', '') ?>"></td>
         <td><?= $r['pago'] === 'sim' ? '<span class="tp pago">pago</span>' : ($r['pago'] === 'parte' ? '<span class="pill q">parte paga</span>' : '<span class="pill q">a pagar</span>') ?><?php $gx = $gerR[$k] ?? null; ?><?= $gx ? '<br><span class="small' . (abs((float)$gx['valor'] - $r['tot']) > 0.009 ? ' q" title="Gerado com ' . h(rh_rs((float)$gx['valor'])) . '; o valor mudou depois">recibo gerado com outro valor' : '">recibo gerado ' . h(substr(audit_quando($gx['gerado_em']), 0, 5))) . '</span>' : '' ?></td>
         <?php if ($ixcR): [$sx, $idsX] = $sitX($r); ?><td><?= $sx === 'sim' ? '<span class="pill ok">lançado</span>' : ($sx === 'dif' ? '<span class="pill er" title="O recibo mudou depois de lançado">mudou</span>' : '<span class="small">não lançado</span>') ?><?= $idsX ? '<br><span class="small">conta ' . h(implode(', ', array_map(fn($i) => '#' . $i, $idsX))) . '</span>' : '' ?></td><?php endif ?></tr>
       <?php endforeach ?>
       <?php if (!$pessoasR): ?><tr><td colspan="<?= $ixcR ? 7 : 6 ?>" class="small">Nada para <?= h($refR) ?> com esse filtro.</td></tr><?php else: ?>
       <tfoot><tr><td></td><td colspan="3">Total da lista (<?= count($pessoasR) ?> pessoa(s))</td><td class="n r"><?= rh_rs(array_sum(array_column($pessoasR, 'tot'))) ?></td><td<?= $ixcR ? ' colspan="2"' : '' ?>></td></tr></tfoot><?php endif ?>
     </table></div>
-    <?php if ($pessoasR): ?><div class="row"><button class="pri" name="g" value="1">Gerar recibos marcados</button></div><?php endif ?>
+    <?php if ($pessoasR): ?><div class="row" style="justify-content:space-between"><button class="pri" name="g" value="1">Gerar recibos marcados</button>
+      <span class="row"><span class="small">Para arredondar, digite o valor final e salve. Em branco = o valor calculado.</span><button form="rcb-aj">Salvar valores finais</button></span></div><?php endif ?>
     <p class="small">Entra no recibo: comissão de vendas com valor, já paga ou com o cliente tendo pago o 1º boleto; O.S de recolhimento e de instalação conferidas; todos os lançamentos do RH do mês; pagamentos feitos às equipes de serviços em execução no mês. A mesma pessoa em mais de uma área (mesmo nome) sai num recibo só.</p>
   </form>
+  <form method="post" id="rcb-aj" action="<?= $aquiR ?>" class="noprint"><?= csrf_campo() ?><input type="hidden" name="acao" value="recibos_ajuste"><input type="hidden" name="mes" value="<?= h($mesR) ?>"></form>
+  <?php if ($gerarR && !$impR): ?><div class="msg noprint">Nenhum recibo para gerar com esse filtro. No recolhimento, só entram as O.S marcadas com ✔ e salvas em Recolhimento → Comissão, no mês em que a O.S foi fechada.</div><?php endif ?>
   <?php if ($gerarR): ?>
   <div class="topo noprint"><div><h2><?= count($impR) ?> recibo(s) em <?= (int)ceil(count($impR) / 4) ?> folha(s) A4</h2><?= $emp['cnpj'] === '' ? '<p class="small">Falta o CNPJ no cabeçalho: ' . ($admin ? 'preencha em RH → Funcionários, no fim da página.' : 'peça ao admin para preencher.') . '</p>' : '' ?></div>
     <div class="row"><?php if ($impR && $podeIxcR): ?><form method="post" action="<?= $aquiR ?>&amp;g=1" class="in"><?= csrf_campo() ?><input type="hidden" name="acao" value="recibos_ixc"><input type="hidden" name="mes" value="<?= h($mesR) ?>"><input type="hidden" name="sit" value="<?= h($sitR) ?>">

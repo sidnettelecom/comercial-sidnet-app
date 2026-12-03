@@ -125,7 +125,7 @@ function audit_mes(string $mes, array $origens, bool $ixc): array
 {
     $partes = recibos_partes($mes, $origens);
     $cpfs = recibos_cpfs();
-    $pessoas = recibos_por_pessoa($partes, $cpfs);
+    $pessoas = recibos_por_pessoa($partes, $cpfs, $mes);
     $analisar = audit_analisar($mes, $origens);
     $gerados = audit_gerados($mes);
     if ($ixc) { $cfgX = rixc_config(); $lancX = rixc_lancados($mes); $grX = rixc_grupos_pessoas(); }

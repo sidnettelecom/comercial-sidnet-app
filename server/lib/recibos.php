@@ -23,6 +23,8 @@ function recibos_tabela(): void
 {
     $novo = !db()->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recibos_cpf'")->fetchColumn();
     db()->exec("CREATE TABLE IF NOT EXISTS recibos_cpf (chave TEXT PRIMARY KEY, nome TEXT NOT NULL, cpf TEXT NOT NULL DEFAULT '')");
+    // valor final arredondado à mão: vale só enquanto o total calculado for o mesmo de quando foi digitado (base)
+    db()->exec("CREATE TABLE IF NOT EXISTS recibos_ajuste (mes TEXT NOT NULL, chave TEXT NOT NULL, base REAL NOT NULL, final REAL NOT NULL, por TEXT NOT NULL DEFAULT '', em TEXT NOT NULL DEFAULT '', PRIMARY KEY (mes, chave))");
     // o recibo do RH saía do Fechamento: quem tinha esse acesso passa a ter Recibos → RH (uma vez só)
     if ($novo) db()->exec("UPDATE gestores SET permissoes = permissoes || ',recibos.rh' WHERE admin = 0 AND ',' || permissoes || ',' LIKE '%,rh.fecha,%'");
 }
@@ -146,7 +148,7 @@ function recibos_partes(string $mes, array $origens): array
  * Junta as partes por pessoa (um recibo por pessoa com tudo somado):
  * [chave => ['chave', 'nome', 'cpf', 'origens' => [o...], 'ls' => [[texto, valor]], 'tot', 'pago' => 'sim'|'nao'|'parte']]
  */
-function recibos_por_pessoa(array $partes, array $cpfs): array
+function recibos_por_pessoa(array $partes, array $cpfs, string $mes = ''): array
 {
     $out = [];
     foreach ($partes as $x) {
@@ -166,5 +168,66 @@ function recibos_por_pessoa(array $partes, array $cpfs): array
     }
     unset($r);
     uasort($out, fn($a, $b) => strcmp($a['nome'], $b['nome']));
+    return $mes !== '' ? recibos_aplicar_ajuste($mes, $out) : $out;
+}
+
+/** [chave => ['base', 'final']] do mês */
+function recibos_ajustes(string $mes): array
+{
+    recibos_tabela();
+    $q = db()->prepare('SELECT chave, base, final FROM recibos_ajuste WHERE mes = ?');
+    $q->execute([$mes]);
+    $out = [];
+    foreach ($q as $r) $out[$r['chave']] = ['base' => (float)$r['base'], 'final' => (float)$r['final']];
     return $out;
+}
+
+/**
+ * Valor final arredondado: se o total calculado ainda é o "base" de quando o gestor digitou, o recibo sai com o valor final
+ * e uma linha "Arredondamento" com a diferença (no tipo da maior linha, para a conta a pagar no IXC fechar).
+ * 'calc' = total calculado; 'ajuste' = 'ok' (aplicado) | 'mudou' (o total mudou depois: vale o calculado) | ''.
+ */
+function recibos_aplicar_ajuste(string $mes, array $pessoas): array
+{
+    $aj = recibos_ajustes($mes);
+    foreach ($pessoas as $k => &$r) {
+        $r['calc'] = $r['tot'];
+        $r['ajuste'] = '';
+        if (!isset($aj[$k])) continue;
+        if (abs($aj[$k]['base'] - $r['tot']) > 0.009) { $r['ajuste'] = 'mudou'; continue; }
+        $dif = round($aj[$k]['final'] - $r['tot'], 2);
+        $r['ajuste'] = 'ok';
+        if (abs($dif) < 0.005) continue;
+        $maior = $r['ls'] ? array_reduce($r['ls'], fn($c, $l) => $c === null || abs((float)$l[1]) > abs((float)$c[1]) ? $l : $c) : null;
+        $r['ls'][] = ['Arredondamento', $dif, (string)($maior[2] ?? '')];
+        $r['tot'] = round($aj[$k]['final'], 2);
+    }
+    unset($r);
+    return $pessoas;
+}
+
+/** Grava os valores finais digitados: [chave => ['base' => '123.45', 'final' => '120,00']]. Final vazio ou igual ao calculado apaga o ajuste. */
+function recibos_ajuste_salvar(string $mes, array $lista, string $quem): int
+{
+    recibos_tabela();
+    $atual = recibos_ajustes($mes);
+    $up = db()->prepare('INSERT INTO recibos_ajuste (mes, chave, base, final, por, em) VALUES (?,?,?,?,?,?) ON CONFLICT(mes, chave) DO UPDATE SET base = excluded.base, final = excluded.final, por = excluded.por, em = excluded.em');
+    $del = db()->prepare('DELETE FROM recibos_ajuste WHERE mes = ? AND chave = ?');
+    $n = 0;
+    foreach ($lista as $k => $v) {
+        $k = (string)$k;
+        $base = round((float)($v['base'] ?? 0), 2);
+        $txt = trim((string)($v['final'] ?? ''));
+        if ($txt !== '' && dinheiro($txt) === '') throw new RuntimeException('Valor final inválido: ' . $txt);
+        $final = $txt === '' ? null : round((float)dinheiro($txt), 2);
+        if ($final !== null && $final < 0) throw new RuntimeException('Valor final não pode ser negativo.');
+        if ($final === null || abs($final - $base) < 0.005) {
+            if (isset($atual[$k])) { $del->execute([$mes, $k]); $n++; }
+            continue;
+        }
+        if (isset($atual[$k]) && abs($atual[$k]['base'] - $base) < 0.005 && abs($atual[$k]['final'] - $final) < 0.005) continue;
+        $up->execute([$mes, $k, $base, $final, $quem, date('Y-m-d H:i')]);
+        $n++;
+    }
+    return $n;
 }
