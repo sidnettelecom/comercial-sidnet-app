@@ -518,8 +518,8 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $msg = 'Recolhedor alterado. As O.S antigas dele não mudam.';
         } elseif ($a === 'rec_regra_salvar') {
             $fixoN = fn(string $c) => up(preg_replace('/\s+/', ' ', trim((string)($_POST[$c] ?? ''))) ?? '');
-            db()->prepare('UPDATE rec_regra SET valor_fin = ?, valor_tec = ?, valor_teste = ?, base = ?, so_funcionando = ?, fixo_fin = ?, fixo_tec = ?, fixo_teste = ? WHERE id = 1')
-                ->execute([dinheiro((string)($_POST['valor_fin'] ?? '')), dinheiro((string)($_POST['valor_tec'] ?? '')), dinheiro((string)($_POST['valor_teste'] ?? '')), ($_POST['base'] ?? '') === 'os' ? 'os' : 'eq', empty($_POST['so_funcionando']) ? 0 : 1, $fixoN('fixo_fin'), $fixoN('fixo_tec'), $fixoN('fixo_teste')]);
+            db()->prepare('UPDATE rec_regra SET valor_fin = ?, valor_tec = ?, valor_teste = ?, base = ?, so_funcionando = ?, fixo_fin = ?, fixo_tec = ?, fixo_teste = ?, exige_teste = ? WHERE id = 1')
+                ->execute([dinheiro((string)($_POST['valor_fin'] ?? '')), dinheiro((string)($_POST['valor_tec'] ?? '')), dinheiro((string)($_POST['valor_teste'] ?? '')), ($_POST['base'] ?? '') === 'os' ? 'os' : 'eq', empty($_POST['so_funcionando']) ? 0 : 1, $fixoN('fixo_fin'), $fixoN('fixo_tec'), $fixoN('fixo_teste'), empty($_POST['pagar_sem_teste']) ? 1 : 0]);
             $mesR = preg_match('/^\d{4}-\d{2}$/', (string)($_POST['mes'] ?? '')) ? (string)$_POST['mes'] : date('Y-m');
             $n = rec_aplicar_regra($mesR, !empty($_POST['sobrescrever']));
             registrar($quem, 'salvou valor padrão do recolhimento', mes_nome($mesR) . " ($n O.S preenchidas)");
@@ -2456,7 +2456,8 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
       <label>Quem testou R$ <input name="valor_teste" value="<?= h(brl($regraR['valor_teste'] ?? '')) ?>" size="7" inputmode="decimal"></label>
       <select name="base" aria-label="Como conta"><option value="eq">por equipamento</option><option value="os" <?= $regraR['base'] === 'os' ? 'selected' : '' ?>>por O.S</option></select>
       <label><input type="checkbox" name="so_funcionando" value="1" <?= $regraR['so_funcionando'] ? 'checked' : '' ?>> recolhedor não recebe O.S sem funcionar</label>
-      <label><input type="checkbox" name="sobrescrever" value="1"> trocar também os valores já digitados (não conferidos)</label></div>
+      <label><input type="checkbox" name="sobrescrever" value="1"> trocar também os valores já digitados (não conferidos)</label>
+      <label><input type="checkbox" name="pagar_sem_teste" value="1" <?= (int)($regraR['exige_teste'] ?? 1) ? '' : 'checked' ?>> pagar sem esperar o teste (quem lançou e recolhedor recebem; o teste não é pago)</label></div>
     <h2 style="margin-top:14px">Quem faz cada função</h2>
     <p class="small" style="margin:0 0 8px">Cadastre antes quem recebe cada parte. A comissão das O.S ainda não pagas vai para essa pessoa, não importa quem lançou, recolheu ou testou no sistema. Em branco = quem fez no sistema (ou o técnico da O.S no IXC).</p>
     <datalist id="rec-pessoas"><?php foreach (rec_pessoas_nomes() as $pn): ?><option value="<?= h($pn) ?>"><?php endforeach ?></datalist>
@@ -2507,7 +2508,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
       <span class="row"><button class="pri" name="acao" value="rec_pagar">Salvar e marcar conferidas como pagas em</button>
         <select name="pago_em" aria-label="Mês do pagamento"><?php for ($k = -1; $k <= 2; $k++): $om = mes_soma(date('Y-m'), $k); ?><option value="<?= $om ?>" <?= $k === 0 ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endfor ?></select></span>
     </div>
-    <p class="small">Valor em cinza é a sugestão do valor padrão: só vale depois de salvo (use "Salvar e preencher" acima). Linha corrigida pelo financeiro depois de conferida volta sem ✔ se mudar equipamentos, recolhedor ou funcionando. O.S <b>aguardando teste</b> não é marcada como paga: ela espera o teste para pagar todo mundo junto<?= $semTesteR ? " ($semTesteR neste mês)" : '' ?>.</p>
+    <p class="small">Valor em cinza é a sugestão do valor padrão: só vale depois de salvo (use "Salvar e preencher" acima). Linha corrigida pelo financeiro depois de conferida volta sem ✔ se mudar equipamentos, recolhedor ou funcionando. <?= (int)($regraR['exige_teste'] ?? 1) ? 'O.S <b>aguardando teste</b> não é marcada como paga: ela espera o teste para pagar todo mundo junto' . ($semTesteR ? " ($semTesteR neste mês)" : '') . '. Para pagar sem esperar, marque "pagar sem esperar o teste" no Valor padrão.' : 'Pagando sem esperar o teste: O.S <b>aguardando teste</b> também é marcada como paga (o teste dela não é pago).' ?></p>
   </form>
 
 <?php elseif ($p === 'instalacoes'):

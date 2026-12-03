@@ -68,6 +68,8 @@ function rec_tabela(): void
     $colsR = array_column(db()->query('PRAGMA table_info(rec_regra)')->fetchAll(), 'name');
     if (!in_array('valor_teste', $colsR, true)) db()->exec("ALTER TABLE rec_regra ADD COLUMN valor_teste TEXT NOT NULL DEFAULT ''");
     // quem faz cada função (cadastrado antes pelo gestor): em branco = quem fez no sistema / técnico da O.S no IXC
+    // 1 = O.S aguardando teste só é paga depois do teste; 0 = paga sem esperar (o teste não entra na comissão)
+    if (!in_array('exige_teste', $colsR, true)) db()->exec("ALTER TABLE rec_regra ADD COLUMN exige_teste INTEGER NOT NULL DEFAULT 1");
     foreach (['fixo_fin', 'fixo_tec', 'fixo_teste'] as $c) if (!in_array($c, $colsR, true)) db()->exec("ALTER TABLE rec_regra ADD COLUMN $c TEXT NOT NULL DEFAULT ''");
     // assuntos de O.S do IXC que são recolhimento, separados por vírgula (NULL = padrão REC_IMP_PADRAO)
     if (!in_array('assuntos', $colsR, true)) db()->exec('ALTER TABLE rec_regra ADD COLUMN assuntos TEXT');
@@ -396,7 +398,7 @@ function rec_aplicar_regra(string $mes, bool $sobrescrever): int
 function rec_pagar(string $mes, string $pagoEm, string $quem): int
 {
     if (!preg_match('/^\d{4}-\d{2}$/', $pagoEm)) throw new RuntimeException('Escolha o mês do pagamento.');
-    $q = db()->prepare("UPDATE recolhimentos SET pago_em = ?, alterado_por = ? WHERE substr(fechamento, 1, 7) = ? AND conferido = 1 AND pago_em = '' AND situacao = 'ok' AND testes <> ''");
+    $q = db()->prepare("UPDATE recolhimentos SET pago_em = ?, alterado_por = ? WHERE substr(fechamento, 1, 7) = ? AND conferido = 1 AND pago_em = '' AND situacao = 'ok'" . (((int)(rec_regra()['exige_teste'] ?? 1)) ? " AND testes <> ''" : ''));
     $q->execute([$pagoEm, $quem, $mes]);
     return $q->rowCount();
 }
