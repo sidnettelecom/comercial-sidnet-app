@@ -156,7 +156,7 @@ const PERM_ACOES = [
     'inst_servicos_salvar' => 'inst.com', 'inst_com_salvar' => 'inst.com', 'inst_pagar' => 'inst.com',
     'inst_imp_puxar' => 'inst.lista', 'inst_imp_cfg' => 'inst.lista', 'inst_ajudante' => 'inst.analise', 'inst_an_decidir' => 'inst.analise', 'inst_an_consultar' => 'inst.analise', 'inst_an_cfg' => 'inst.analise', 'inst_an_assuntos' => '',
     'rh_lanc_salvar' => 'rh.lanc', 'rh_lanc_excluir' => 'rh.lanc', 'rh_func_salvar' => 'rh.func', 'rh_func_ativo' => 'rh.func', 'rh_pagar' => 'rh.fecha', 'rh_sobre_salvar' => 'rh.lanc',
-    'recibos_cpf' => 'recibos', 'recibos_ajuste' => 'recibos', 'recibos_ixc' => 'recibos.ixc', 'audit_ok' => 'recibos.audit',
+    'recibos_cpf' => 'recibos', 'recibos_ajuste' => 'recibos', 'recibos_juntar' => 'recibos', 'recibos_separar' => 'recibos', 'recibos_ixc' => 'recibos.ixc', 'audit_ok' => 'recibos.audit',
     'colab_buscar' => 'cfg.colab', 'colab_salvar' => 'cfg.colab', 'colab_unir' => 'cfg.colab', 'colab_mostrar' => 'cfg.colab',
     'serv_servico' => 'serv.lanc', 'serv_pagamento' => 'serv.pag', 'serv_excluir' => 'serv', 'serv_audit' => 'serv.audit', 'serv_audit_ok' => 'serv.audit',
     'serv_equipe_salvar' => 'serv.cad', 'serv_equipe_ativo' => 'serv.cad', 'serv_obra_salvar' => 'serv.cad', 'serv_obra_concluir' => 'serv.cad', 'serv_precos_salvar' => 'serv.cad', 'serv_cabos_salvar' => 'serv.cad',
@@ -730,6 +730,15 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $n = recibos_ajuste_salvar($mesAj, (array)($_POST['aj'] ?? []), $quem);
             if ($n) registrar($quem, 'arredondou valor final de recibo', mes_nome($mesAj) . " ($n pessoa(s))");
             $msg = $n ? "Valor final salvo ($n). O recibo sai com esse valor e uma linha \"Arredondamento\"." : 'Nenhum valor final mudou.';
+        } elseif ($a === 'recibos_juntar') {
+            $deJ = (string)($_POST['de'] ?? ''); $paraJ = (string)($_POST['para'] ?? '');
+            recibos_juntar($deJ, $paraJ);
+            registrar($quem, 'juntou nomes nos recibos', up($deJ) . ' → ' . up($paraJ));
+            $msg = up($deJ) . ' agora sai no recibo de ' . up($paraJ) . '.';
+        } elseif ($a === 'recibos_separar') {
+            recibos_separar((string)($_POST['de'] ?? ''));
+            registrar($quem, 'separou nome nos recibos', up((string)($_POST['de'] ?? '')));
+            $msg = 'Nome separado de novo.';
         } elseif ($a === 'recibos_cpf') {
             $n = recibos_cpf_salvar((array)($_POST['cpf'] ?? []));
             if ($n) registrar($quem, 'salvou CPF nos recibos', "$n pessoa(s)");
@@ -3144,6 +3153,19 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     <div class="rcb-cpfs"><?php foreach ($pessoasR as $k => $r): ?><label><?= h($r['nome']) ?><input type="hidden" name="cpf[<?= h($k) ?>][nome]" value="<?= h($r['nome']) ?>"><input name="cpf[<?= h($k) ?>][cpf]" value="<?= h(rh_cpf($r['cpf'])) ?>" inputmode="numeric" placeholder="000.000.000-00" maxlength="14"></label><?php endforeach ?></div>
     <div class="row" style="margin-top:10px"><button class="pri">Salvar CPFs</button></div>
   </form>
+  <?php endif ?>
+  <?php $apR = recibos_apelidos(); $nomesJ = array_column($pessoasR, 'nome'); ?>
+  <?php if ($pessoasR || $apR): ?>
+  <div class="card noprint"><h2>Mesma pessoa com nomes diferentes</h2>
+    <p class="small">Se a mesma pessoa aparece em duas linhas (por exemplo, um nome na comissão e outro no RH), junte aqui: tudo sai num recibo só, com o nome que ficar.</p>
+    <?php if ($pessoasR): ?><form method="post" action="<?= $aquiR ?>" class="row"><?= csrf_campo() ?><input type="hidden" name="acao" value="recibos_juntar">
+      <label>Juntar <select name="de" required><option value="">escolha</option><?php foreach ($nomesJ as $nj): ?><option><?= h($nj) ?></option><?php endforeach ?></select></label>
+      <label>no recibo de <select name="para" required><option value="">escolha</option><?php foreach ($nomesJ as $nj): ?><option><?= h($nj) ?></option><?php endforeach ?></select></label>
+      <button class="pri">Juntar</button></form><?php endif ?>
+    <?php if ($apR): ?><p class="small" style="margin-top:10px"><b>Já juntados:</b></p><div class="row"><?php foreach ($apR as $kd => $x): ?>
+      <form method="post" action="<?= $aquiR ?>" class="in"><?= csrf_campo() ?><input type="hidden" name="acao" value="recibos_separar"><input type="hidden" name="de" value="<?= h($kd) ?>"><span class="pill mu"><?= h($kd) ?> → <?= h($x['nome']) ?></span> <button title="Separar de novo">separar</button></form>
+    <?php endforeach ?></div><?php endif ?>
+  </div>
   <?php endif ?>
 
 <?php elseif ($p === 'auditoria'):
