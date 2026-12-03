@@ -2457,10 +2457,13 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     <div class="kpi"><span>Conferidas</span><b class="ok"><?= $confR ?> de <?= count($linR) ?></b><small>marcadas com ✔</small></div>
     <div class="kpi"><span>Falta pagar</span><b class="q"><?= $Rr($faltaR) ?></b><small><?= $semValor ? "$semValor O.S ainda sem valor" : 'sem mês de pagamento' ?></small></div>
   </div>
+  <?php if ($pode('recibos.rec')): ?><div class="card row" style="justify-content:space-between"><span><b>Recibo:</b> marque ✔ nas O.S e clique em "Salvar valores e conferência" (lá embaixo). Só as O.S com ✔ entram no recibo.<?= $confR < count($linR) ? ' Faltam ' . (count($linR) - $confR) . ' sem ✔ em ' . h(mes_nome($mesR)) . '.' : '' ?></span>
+    <a class="bt" href="?p=recibos&amp;f=1&amp;mes=<?= h($mesR) ?>&amp;o[]=rec" style="background:var(--g-cta);border:0;color:#1c1203;height:42px;display:inline-flex;align-items:center;padding:0 16px;border-radius:12px;font-weight:800">Gerar recibo de <?= h(mes_nome($mesR)) ?> →</a></div><?php endif ?>
   <?php if ($modR): ?><div class="card"><h2>Modelos recolhidos em <?= h(mes_nome($mesR)) ?></h2><div class="row"><?php foreach ($modR as $mn => $mq): ?><span class="pill mu"><?= h($mn) ?>: <?= (int)$mq ?></span><?php endforeach ?></div></div><?php endif ?>
   <?php if ($pesR): ?><div class="rec-pes"><?php foreach ($pesR as $pp): ?>
     <div class="card"><b><?= h($pp['nome']) ?></b><span class="papel"><?= h($pp['papel']) ?></span><span class="tot"><?= $Rr($pp['valor']) ?></span>
-      <span class="small"><?= $pp['os'] ?> O.S · <?= $pp['eq'] ?> equipamentos<?= $pp['falta'] > 0 && $pp['falta'] < $pp['valor'] ? ' · falta pagar ' . $Rr($pp['falta']) : ($pp['falta'] <= 0 && $pp['valor'] > 0 ? ' · pago' : '') ?></span></div>
+      <span class="small"><?= $pp['os'] ?> O.S · <?= $pp['eq'] ?> equipamentos<?= $pp['falta'] > 0 && $pp['falta'] < $pp['valor'] ? ' · falta pagar ' . $Rr($pp['falta']) : ($pp['falta'] <= 0 && $pp['valor'] > 0 ? ' · pago' : '') ?></span>
+      <?php if ($pode('recibos.rec') && trim((string)$pp['nome']) !== ''): ?><a class="bt" style="margin-top:8px;display:inline-flex;align-items:center;height:38px;padding:0 14px;border-radius:12px;font-weight:800;background:var(--g-cta);border:0;color:#1c1203" href="?p=recibos&amp;f=1&amp;mes=<?= h($mesR) ?>&amp;o[]=rec&amp;g=1&amp;s[]=<?= h(urlencode(recibo_chave((string)$pp['nome']))) ?>" title="Só entram as O.S com ✔ salvas">Gerar recibo</a><?php endif ?></div>
   <?php endforeach ?></div><?php endif ?>
   <form method="post" action="<?= $linkMes ?>" class="card"><?= csrf_campo() ?><input type="hidden" name="mes" value="<?= h($mesR) ?>">
     <h2>Conferência linha por linha</h2>
@@ -3065,6 +3068,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     $sitX = fn(array $r) => $ixcR ? rixc_situacao($r, $lancX, $cfgX, $grX) : ['nao', []];
 ?>
   <div class="topo noprint"><div><h1>Recibos</h1><p class="small">Um recibo por pessoa no mês, com tudo somado: comissão de vendas, recolhimento, instalação, RH e pagamentos de serviços em execução. Uma via só, para a pessoa assinar e ficar com a empresa. Sai 4 por folha A4.</p></div></div>
+  <?php if (in_array('rec', $oSel, true) && ($semConfR = count(array_filter(rec_do_mes($mesR), fn($r) => !$r['conferido'] && $r['pago_em'] === '')))): ?><div class="msg noprint"><?= $semConfR ?> O.S de recolhimento fechada(s) em <?= h(mes_nome($mesR)) ?> ainda sem ✔ e por isso fora do recibo.<?php if ($pode('rec.com')): ?> <a href="?p=rec_comissao&amp;mes=<?= h($mesR) ?>">Conferir em Recolhimento → Comissão</a><?php endif ?></div><?php endif ?>
   <form method="get" class="card noprint rcb-filtro"><input type="hidden" name="p" value="recibos"><input type="hidden" name="f" value="1">
     <div class="row">
       <label class="op">Mês <select name="mes"><?php foreach ($mesesR as $om): ?><option value="<?= h($om) ?>" <?= $om === $mesR ? 'selected' : '' ?>><?= h(mes_nome($om)) ?></option><?php endforeach ?></select></label>
