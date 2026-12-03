@@ -2147,7 +2147,10 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
         <td class="n"><?= $l['vencimento'] !== '' ? h(date('d/m/Y', strtotime($l['vencimento']))) : '—' ?></td>
         <td><?php if ($l['tipo'] === 'venda'): ?><select name="<?= $k ?>[mensalidade]" aria-label="Mensalidade paga"><option value="">—</option><?php foreach (PLANILHA_MENSALIDADE as $o): ?><option <?= $l['mensalidade'] === $o ? 'selected' : '' ?>><?= $o ?></option><?php endforeach ?></select><?php else: ?><span class="small">—</span><?php endif ?></td>
         <td><span class="rs"><input name="<?= $k ?>[valor]" value="<?= h(brl($l['valor'])) ?>" inputmode="decimal" placeholder="0,00" aria-label="Valor da comissão" class="forte"></span></td>
-        <td><?= $plSelPaga($k . '[pago_em]', $l['pago_em']) ?></td>
+        <td><?= $plSelPaga($k . '[pago_em]', $l['pago_em']) ?>
+          <?php if ($l['pago_em'] !== ''): ?><br><span class="small"><?= ($l['pago_marcado_em'] ?? '') !== ''
+            ? 'marcada em ' . h(date('d/m/Y H:i', strtotime($l['pago_marcado_em']))) . ' por ' . h($l['pago_marcado_por'])
+            : (($l['por'] ?? '') !== '' && ($l['atualizado_em'] ?? '') !== '' ? 'última alteração da linha: ' . h(date('d/m/Y H:i', strtotime($l['atualizado_em']))) . ' por ' . h($l['por']) : '') ?></span><?php endif ?></td>
         <td><input name="<?= $k ?>[obs]" value="<?= h($l['obs']) ?>" class="obs" aria-label="Observação" title="<?= h($l['obs']) ?>"></td>
       </tr>
       <?php endforeach ?>
@@ -2156,12 +2159,13 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     </table>
     <?php if ($plLinhas): ?><div class="salvar"><span class="small">Mudou alguma coisa? Salve antes de trocar de vendedor.</span><input type="hidden" name="pl_fim" value="1"><button class="pri">Salvar</button></div><?php endif ?>
   </form>
-  <div class="card tw"><h2>Pago por mês (planilha)</h2>
-    <table><tr><th>Mês do pagamento</th><th>Vendedor</th><th class="n">Total</th></tr>
+  <div class="card tw"><h2>Marcado como pago, por mês (planilha)</h2>
+    <p class="small">O portal só guarda o mês que alguém escolheu em "Comissão paga em"; ele não sabe se o dinheiro já saiu. Clique em "ver" para abrir as comissões daquele mês e vendedor e ver quando e por quem cada uma foi marcada.</p>
+    <table><tr><th>Mês do pagamento</th><th>Vendedor</th><th class="n">Total</th><th></th></tr>
       <?php foreach ($plPagas as $pm => $porV): foreach ($porV as $vn => $v): ?>
-      <tr><td><?= h(mes_nome((string)$pm)) ?></td><td><?= h($vn) ?></td><td class="n">R$ <?= brl(number_format($v, 2, '.', '')) ?></td></tr>
-      <?php endforeach; ?><tr class="soma"><td><?= h(mes_nome((string)$pm)) ?></td><td>Total do mês</td><td class="n">R$ <?= brl(number_format(array_sum($porV), 2, '.', '')) ?></td></tr><?php endforeach ?>
-      <?php if (!$plPagas): ?><tr><td colspan="3" class="small">Nenhuma comissão marcada como paga.</td></tr><?php endif ?>
+      <tr><td><?= h(mes_nome((string)$pm)) ?></td><td><?= h($vn) ?></td><td class="n">R$ <?= brl(number_format($v, 2, '.', '')) ?></td><td><a href="<?= h($plQs(['vend' => $vn, 'mes' => $pm])) ?>">ver</a></td></tr>
+      <?php endforeach; ?><tr class="soma"><td><?= h(mes_nome((string)$pm)) ?></td><td>Total do mês</td><td class="n">R$ <?= brl(number_format(array_sum($porV), 2, '.', '')) ?></td><td></td></tr><?php endforeach ?>
+      <?php if (!$plPagas): ?><tr><td colspan="4" class="small">Nenhuma comissão marcada como paga.</td></tr><?php endif ?>
     </table></div>
   <?php endif ?>
 <?php /* ---- fim PLANILHA-TEMP ---- */ ?>

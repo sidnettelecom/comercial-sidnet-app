@@ -38,6 +38,11 @@ function planilha_tabela(): void
                 pago_em = CASE WHEN p1_paga <> '' THEN p1_paga WHEN p2_paga <> '' THEN p2_paga ELSE p3_paga END");
         }
     }
+    // quando e quem marcou o "Comissão paga em" (só muda quando o mês de pagamento muda)
+    if (!in_array('pago_marcado_em', $cols, true)) {
+        db()->exec("ALTER TABLE comissoes_planilha ADD COLUMN pago_marcado_em TEXT NOT NULL DEFAULT ''");
+        db()->exec("ALTER TABLE comissoes_planilha ADD COLUMN pago_marcado_por TEXT NOT NULL DEFAULT ''");
+    }
     $feito = true;
 }
 
@@ -152,6 +157,8 @@ function planilha_salvar(array $linhas, string $quem): int
     $atual = db()->prepare('SELECT mensalidade, valor, pago_em, obs FROM comissoes_planilha WHERE id = ?');
     $up = db()->prepare("UPDATE comissoes_planilha SET mensalidade = ?, valor = ?, pago_em = ?, obs = ?,
         atualizado_em = datetime('now','localtime'), por = ? WHERE id = ?");
+    $marca = db()->prepare("UPDATE comissoes_planilha SET pago_marcado_em = CASE WHEN pago_em = '' THEN '' ELSE datetime('now','localtime') END,
+        pago_marcado_por = CASE WHEN pago_em = '' THEN '' ELSE ? END WHERE id = ?");
     $n = 0;
     foreach ($linhas as $id => $c) {
         if (!is_array($c) || (int)$id <= 0) continue;
@@ -165,6 +172,7 @@ function planilha_salvar(array $linhas, string $quem): int
         if (array_key_exists('obs', $c)) $novo['obs'] = mb_substr(trim((string)$c['obs']), 0, 300);
         if ($novo === $velho) continue;
         $up->execute([...array_values($novo), $quem, (int)$id]);
+        if ($novo['pago_em'] !== $velho['pago_em']) $marca->execute([$quem, (int)$id]);
         $n++;
     }
     return $n;
