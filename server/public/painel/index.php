@@ -2462,7 +2462,8 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
   <?php if ($modR): ?><div class="card"><h2>Modelos recolhidos em <?= h(mes_nome($mesR)) ?></h2><div class="row"><?php foreach ($modR as $mn => $mq): ?><span class="pill mu"><?= h($mn) ?>: <?= (int)$mq ?></span><?php endforeach ?></div></div><?php endif ?>
   <?php if ($pesR): ?><div class="rec-pes"><?php foreach ($pesR as $pp): ?>
     <div class="card"><b><?= h($pp['nome']) ?></b><span class="papel"><?= h($pp['papel']) ?></span><span class="tot"><?= $Rr($pp['valor']) ?></span>
-      <span class="small"><?= $pp['os'] ?> O.S · <?= $pp['eq'] ?> equipamentos<?= $pp['falta'] > 0 && $pp['falta'] < $pp['valor'] ? ' · falta pagar ' . $Rr($pp['falta']) : ($pp['falta'] <= 0 && $pp['valor'] > 0 ? ' · pago' : '') ?></span></div>
+      <span class="small"><?= $pp['os'] ?> O.S · <?= $pp['eq'] ?> equipamentos<?= $pp['falta'] > 0 && $pp['falta'] < $pp['valor'] ? ' · falta pagar ' . $Rr($pp['falta']) : ($pp['falta'] <= 0 && $pp['valor'] > 0 ? ' · pago' : '') ?></span>
+      <?php if ($pode('recibos.rec') && trim((string)$pp['nome']) !== ''): ?><a class="bt" style="margin-top:8px;display:inline-flex;align-items:center;height:38px;padding:0 14px;border-radius:12px;font-weight:800;background:var(--g-cta);border:0;color:#1c1203" href="?p=recibos&amp;f=1&amp;mes=<?= h($mesR) ?>&amp;o[]=rec&amp;g=1&amp;s[]=<?= h(urlencode(recibo_chave((string)$pp['nome']))) ?>" title="Só entram as O.S com ✔ salvas">Gerar recibo</a><?php endif ?></div>
   <?php endforeach ?></div><?php endif ?>
   <form method="post" action="<?= $linkMes ?>" class="card"><?= csrf_campo() ?><input type="hidden" name="mes" value="<?= h($mesR) ?>">
     <h2>Conferência linha por linha</h2>
