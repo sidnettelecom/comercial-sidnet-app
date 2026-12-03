@@ -67,6 +67,8 @@ function rec_tabela(): void
         if (!in_array($c, $cols, true)) db()->exec("ALTER TABLE recolhimentos ADD COLUMN $c $tp");
     $colsR = array_column(db()->query('PRAGMA table_info(rec_regra)')->fetchAll(), 'name');
     if (!in_array('valor_teste', $colsR, true)) db()->exec("ALTER TABLE rec_regra ADD COLUMN valor_teste TEXT NOT NULL DEFAULT ''");
+    // quem faz cada função (cadastrado antes pelo gestor): em branco = quem fez no sistema / técnico da O.S no IXC
+    foreach (['fixo_fin', 'fixo_tec', 'fixo_teste'] as $c) if (!in_array($c, $colsR, true)) db()->exec("ALTER TABLE rec_regra ADD COLUMN $c TEXT NOT NULL DEFAULT ''");
     // assuntos de O.S do IXC que são recolhimento, separados por vírgula (NULL = padrão REC_IMP_PADRAO)
     if (!in_array('assuntos', $colsR, true)) db()->exec('ALTER TABLE rec_regra ADD COLUMN assuntos TEXT');
     db()->exec('CREATE INDEX IF NOT EXISTS rec_os ON recolhimentos (os)');
@@ -319,7 +321,28 @@ function rec_do_mes(string $mes, string $busca = '', string $sit = 'ok'): array
     }
     $q = db()->prepare($sql . ($mes !== '' ? ' ORDER BY r.fechamento, r.cliente, r.id' : ' ORDER BY r.fechamento DESC, r.cliente, r.id'));
     $q->execute($par);
-    return $q->fetchAll();
+    return array_map('rec_quem_fixo', $q->fetchAll());
+}
+
+/** O.S ainda não paga: troca os nomes pelos de "Quem faz cada função" (se o gestor cadastrou). O.S paga fica como foi paga. */
+function rec_quem_fixo(array $r): array
+{
+    static $fixo = null;
+    $fixo ??= rec_regra();
+    if (($r['pago_em'] ?? '') !== '') return $r;
+    if (($fixo['fixo_fin'] ?? '') !== '') $r['lancado_nome'] = $fixo['fixo_fin'];
+    if (($fixo['fixo_tec'] ?? '') !== '') $r['tecnico'] = $fixo['fixo_tec'];
+    if (($fixo['fixo_teste'] ?? '') !== '' && ($r['testado_por'] ?? '') !== '') $r['testado_nome'] = $fixo['fixo_teste'];
+    return $r;
+}
+
+/** Nomes para escolher em "Quem faz cada função": usuários do portal e recolhedores. */
+function rec_pessoas_nomes(): array
+{
+    $n = array_merge(db()->query('SELECT nome FROM gestores ORDER BY nome')->fetchAll(PDO::FETCH_COLUMN), db()->query('SELECT nome FROM rec_tecnicos WHERE ativo = 1 ORDER BY nome')->fetchAll(PDO::FETCH_COLUMN));
+    $n = array_values(array_unique(array_filter(array_map('strval', $n), fn($x) => trim($x) !== '')));
+    sort($n);
+    return $n;
 }
 
 /** Meses que têm O.S, mais o atual, do mais novo para o mais velho. */
@@ -388,7 +411,8 @@ function rec_por_pessoa(array $linhas): array
         foreach ($papeis as [$papel, $nome, $col]) {
             $k = $papel . '|' . $nome;
             $o = &$out[$k];
-            $o ??= ['papel' => $papel, 'nome' => $nome, 'os' => 0, 'eq' => 0, 'valor' => 0.0, 'falta' => 0.0];
+            $o ??= ['papel' => $papel, 'nome' => $nome, 'os' => 0, 'eq' => 0, 'valor' => 0.0, 'falta' => 0.0, 'conf' => 0, 'no_recibo' => 0.0];
+            if ($r['conferido'] || $r['pago_em'] !== '') { $o['conf']++; $o['no_recibo'] += (float)($r[$col] ?: 0); }
             $o['os']++;
             $o['eq'] += (int)$r['qtd'];
             $o['valor'] += (float)($r[$col] ?: 0);
