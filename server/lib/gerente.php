@@ -88,6 +88,13 @@ const GER_PADRAO = [
 
 function ger_tabela(): void
 {
+    // só cria quando falta: o painel chama isto em toda página e não pode gravar no banco a cada clique
+    // (gravação concorrendo com a leitura automática do cron dava "database is locked")
+    static $ok = false;
+    if ($ok) return;
+    $ok = true;
+    $tem = db()->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('ger_cfg', 'ger_fatos', 'ger_lido', 'ger_descons', 'ger_fechado', 'ger_nomes', 'ger_msg')")->fetchAll(PDO::FETCH_COLUMN);
+    if ((int)($tem[0] ?? 0) === 7) return;
     db()->exec(<<<SQL
     CREATE TABLE IF NOT EXISTS ger_cfg (id INTEGER PRIMARY KEY CHECK (id = 1), dados TEXT NOT NULL DEFAULT '{}');
     INSERT OR IGNORE INTO ger_cfg (id) VALUES (1);
@@ -108,7 +115,7 @@ function ger_config(bool $recarregar = false): array
 {
     static $c = null;
     if ($c === null || $recarregar) {
-        $j = json_decode((string)db()->query('SELECT dados FROM ger_cfg WHERE id = 1')->fetchColumn(), true) ?: [];
+        $j = json_decode((string)(db()->query('SELECT dados FROM ger_cfg WHERE id = 1')->fetchAll(PDO::FETCH_COLUMN)[0] ?? ''), true) ?: [];
         $c = array_replace(GER_PADRAO, $j);
         foreach (['pesos', 'minimo'] as $k) $c[$k] = array_replace(GER_PADRAO[$k], (array)($j[$k] ?? []));
         foreach (GER_PADRAO['ind'] as $k => $v) $c['ind'][$k] = array_replace($v, (array)($j['ind'][$k] ?? []));
@@ -269,10 +276,10 @@ function ger_nome_cli(string $cli): string
     if (isset($cache[$cli])) return $cache[$cli];
     $q = db()->prepare('SELECT nome FROM ger_nomes WHERE cli = ?');
     $q->execute([$cli]);
-    $n = $q->fetchColumn();
+    $n = $q->fetchAll(PDO::FETCH_COLUMN)[0] ?? false;
     if ($n === false) {
         try { $n = up((string)(ixc()->um('cliente', 'id', $cli)['razao'] ?? '')); } catch (Throwable) { $n = ''; }
-        if ($n !== '') db()->prepare('INSERT OR REPLACE INTO ger_nomes (cli, nome) VALUES (?, ?)')->execute([$cli, $n]);
+        if ($n !== '') $GLOBALS['ger_pend']['nomes'][$cli] = $n; // gravado junto com o resto, no fim da leitura
     }
     return $cache[$cli] = (string)$n ?: 'CLIENTE ' . $cli;
 }
@@ -297,12 +304,12 @@ function ger_reag_os(array $o): array
     $os = so_digitos((string)($o['id'] ?? ''));
     $q = db()->prepare('SELECT emp, cli FROM ger_msg WHERE os = ?');
     $q->execute([$os]);
-    if ($r = $q->fetch()) return ['emp' => (int)$r['emp'], 'cli' => (int)$r['cli']];
+    if ($r = $q->fetchAll()[0] ?? null) return ['emp' => (int)$r['emp'], 'cli' => (int)$r['cli']];
     $txt = '';
     foreach (['mensagem', 'mensagem_resposta', 'obs', 'observacao'] as $c) $txt .= "\n" . (string)($o[$c] ?? '');
     try { foreach (ixc()->listar('su_oss_chamado_mensagem', 'id_chamado', $os, '=', 100, 'asc') as $m) $txt .= "\n" . (string)($m['mensagem'] ?? ''); } catch (Throwable) {}
     $r = ger_reag_texto($txt);
-    if (($o['status'] ?? '') === 'F') db()->prepare('INSERT OR REPLACE INTO ger_msg (os, emp, cli) VALUES (?, ?, ?)')->execute([$os, $r['emp'], $r['cli']]);
+    if (($o['status'] ?? '') === 'F') $GLOBALS['ger_pend']['msg'][$os] = $r; // gravado no fim da leitura
     return $r;
 }
 
@@ -380,6 +387,10 @@ function ger_atualizar(string $mes, string $quem = 'automático'): array
     if (destino() !== 'ixc') throw new RuntimeException('O índice do gerente lê as O.S do IXC: só funciona com o IXC.');
     if (!preg_match('/^\d{4}-\d{2}$/', $mes) || $mes > date('Y-m')) throw new RuntimeException('Escolha o mês.');
     require_once __DIR__ . '/ixc.php';
+    // um de cada vez (o cron e o botão "Atualizar do IXC" ao mesmo tempo travavam o banco)
+    $trava = fopen(dirname((string)config()['banco']) . '/gerente.trava', 'c');
+    if (!$trava || !flock($trava, LOCK_EX | LOCK_NB)) throw new RuntimeException('O índice já está sendo atualizado com o IXC (leitura automática). Espere 1 ou 2 minutos e veja de novo.');
+    $GLOBALS['ger_pend'] = ['nomes' => [], 'msg' => []];
     $c = ger_config();
     $ini = $mes . '-01';
     $fim = date('Y-m-t', strtotime($ini));
@@ -474,13 +485,19 @@ function ger_atualizar(string $mes, string $quem = 'automático'): array
                 $fatos['ag'][(string)$id] = ['os' => (string)$id, 'a' => $aid, 'cli' => $cli, 'cliente' => ger_nome_cli($cli), 'ag' => $ag, 'fe' => $fe, 'st' => $st, 'emp' => $r['emp'], 'rcli' => $r['cli']];
             }
         }
-        $db = db();
-        $db->beginTransaction();
-        $db->prepare('DELETE FROM ger_fatos WHERE mes = ?')->execute([$mes]);
-        $ins = $db->prepare('INSERT INTO ger_fatos (mes, tipo, chave, dados) VALUES (?, ?, ?, ?)');
-        foreach ($fatos as $tp => $l) foreach ($l as $k => $f) { $ins->execute([$mes, $tp, (string)$k, json_encode($f, JSON_UNESCAPED_UNICODE)]); $out[$tp]++; }
-        $db->prepare("INSERT OR REPLACE INTO ger_lido (mes, em, por, erro) VALUES (?, datetime('now','localtime'), ?, '')")->execute([$mes, $quem]);
-        $db->commit();
+        // tudo o que foi lido entra no banco de uma vez só, numa gravação curta (tenta de novo se outra parte do sistema estiver gravando)
+        ger_gravar(function (PDO $db) use ($mes, $quem, $fatos, &$out) {
+            $out = ['venda' => 0, 'sup' => 0, 'ag' => 0];
+            $db->prepare('DELETE FROM ger_fatos WHERE mes = ?')->execute([$mes]);
+            $ins = $db->prepare('INSERT INTO ger_fatos (mes, tipo, chave, dados) VALUES (?, ?, ?, ?)');
+            foreach ($fatos as $tp => $l) foreach ($l as $k => $f) { $ins->execute([$mes, $tp, (string)$k, json_encode($f, JSON_UNESCAPED_UNICODE)]); $out[$tp]++; }
+            $insN = $db->prepare('INSERT OR REPLACE INTO ger_nomes (cli, nome) VALUES (?, ?)');
+            foreach ($GLOBALS['ger_pend']['nomes'] as $cli => $n) $insN->execute([(string)$cli, $n]);
+            $insM = $db->prepare('INSERT OR REPLACE INTO ger_msg (os, emp, cli) VALUES (?, ?, ?)');
+            foreach ($GLOBALS['ger_pend']['msg'] as $os => $r) $insM->execute([(string)$os, $r['emp'], $r['cli']]);
+            $db->prepare("INSERT OR REPLACE INTO ger_lido (mes, em, por, erro) VALUES (?, datetime('now','localtime'), ?, '')")->execute([$mes, $quem]);
+        });
+        $GLOBALS['ger_pend'] = ['nomes' => [], 'msg' => []];
         // nomes de assuntos e diagnósticos novos que apareceram
         $c = ger_config();
         $mudou = false;
@@ -492,11 +509,36 @@ function ger_atualizar(string $mes, string $quem = 'automático'): array
         if ($diags != $c['diags']) { $c['diags'] = $diags; $mudou = true; }
         if ($mudou) { asort($c['assuntos']); ger_config_gravar($c); }
     } catch (Throwable $e) {
-        if (db()->inTransaction()) db()->rollBack();
-        db()->prepare("INSERT INTO ger_lido (mes, em, por, erro) VALUES (?, '', ?, ?) ON CONFLICT(mes) DO UPDATE SET erro = excluded.erro")->execute([$mes, $quem, mb_substr($e->getMessage(), 0, 300)]);
+        try {
+            db()->prepare("INSERT INTO ger_lido (mes, em, por, erro) VALUES (?, '', ?, ?) ON CONFLICT(mes) DO UPDATE SET erro = excluded.erro")->execute([$mes, $quem, mb_substr($e->getMessage(), 0, 300)]);
+        } catch (Throwable) {}
         throw $e;
+    } finally {
+        flock($trava, LOCK_UN);
+        fclose($trava);
     }
     return $out;
+}
+
+/**
+ * Grava no banco dentro de uma transação que já pega a vez de gravar (BEGIN IMMEDIATE). Se outra parte do sistema
+ * estiver gravando (cron de vendas, recolhimento, instalações), espera e tenta de novo até 6 vezes (~30 s).
+ */
+function ger_gravar(callable $f): void
+{
+    $db = db();
+    for ($i = 1; ; $i++) {
+        try {
+            $db->exec('BEGIN IMMEDIATE');
+            $f($db);
+            $db->exec('COMMIT');
+            return;
+        } catch (PDOException $e) {
+            try { $db->exec('ROLLBACK'); } catch (Throwable) {}
+            if ($i >= 6 || !str_contains($e->getMessage(), 'locked')) throw $e;
+            sleep(1 + $i);
+        }
+    }
 }
 
 /** Quando o mês foi lido do IXC: ['em', 'por', 'erro'] ou null */
@@ -504,7 +546,7 @@ function ger_lido(string $mes): ?array
 {
     $q = db()->prepare('SELECT em, por, erro FROM ger_lido WHERE mes = ?');
     $q->execute([$mes]);
-    return $q->fetch() ?: null;
+    return $q->fetchAll()[0] ?? null;
 }
 
 function ger_fatos(string $mes, string $tipo): array
@@ -772,7 +814,7 @@ function ger_fechado(string $mes): ?array
 {
     $q = db()->prepare('SELECT * FROM ger_fechado WHERE mes = ?');
     $q->execute([$mes]);
-    $r = $q->fetch();
+    $r = $q->fetchAll()[0] ?? null;
     if (!$r) return null;
     $d = json_decode((string)$r['dados'], true) ?: [];
     $d['fechado'] = ['por' => $r['por'], 'em' => $r['em']];
