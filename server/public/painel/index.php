@@ -26,6 +26,7 @@ require_once __DIR__ . '/../../lib/aluguel.php';
 require_once __DIR__ . '/../../lib/credito.php';
 require_once __DIR__ . '/../../lib/fornecedores.php';
 require_once __DIR__ . '/../../lib/dre.php';
+require_once __DIR__ . '/../../lib/gerente.php';
 dash_tabela();
 perm_tabela();
 rec_tabela();
@@ -41,6 +42,7 @@ rh_compl_auto(date('Y-m')); // complemento fixo do mês entra sozinho
 colab_tabela();
 rixc_tabela();
 audit_tabela();
+ger_tabela();
 
 const PAINEL_INATIVO_MAX = 8 * 3600; // sai sozinho depois de 8 horas sem uso
 
@@ -163,6 +165,7 @@ const PERM_ACOES = [
     'aluguel_salvar' => 'aluguel.cad', 'aluguel_ipca' => 'aluguel.cad', 'aluguel_bc' => 'aluguel.cad',
     'cred_salvar' => 'cred.cad', 'cred_lanc' => 'cred.lanc', 'cred_excluir' => 'cred.lanc',
     'forn_salvar' => 'forn.cad', 'forn_excluir' => 'forn.cad',
+    'ger_atualizar' => 'ger.ver',
     'dre_puxar' => 'dre.cfg', 'dre_puxar13' => 'dre.cfg', 'dre_conferir_marcar' => 'dre.cfg', 'dre_plano' => 'dre.cfg', 'dre_contas_salvar' => 'dre.cfg', 'dre_metas_salvar' => 'dre.cfg', 'dre_conferir' => 'dre.cfg', 'dre_desconferir' => 'dre.cfg', 'dre_divisao_salvar' => 'dre.cfg', 'dre_divisao_parar' => 'dre.cfg',
 ];
 $fornForm = null; // fornecedor recusado (ex.: telefone inválido): mostra o formulário de novo com o que foi digitado
@@ -664,6 +667,45 @@ if ($logado && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 registrar($quem, 'salvou regra da análise da instalação', "{$c['dias']} dias, desde {$c['desde']}, " . count($c['contam']) . ' assunto(s) contam');
                 $msg = 'Regra da análise salva. ' . ($c['contam'] ? count($c['contam']) . ' tipo(s) de O.S seguram a comissão; os outros não contam.' : 'Nenhum tipo de O.S marcado: nada segura a comissão. Marque os tipos que contam.');
             }
+        } elseif ($a === 'ger_atualizar') {
+            $mesX = (string)($_POST['mes'] ?? '');
+            if (ger_fechado($mesX)) throw new RuntimeException('Esse mês está fechado. Reabra para ler de novo.');
+            $r = ger_atualizar($mesX, $quem);
+            registrar($quem, 'atualizou o índice do gerente do IXC', mes_nome($mesX) . " ({$r['venda']} vendas, {$r['sup']} O.S de suporte, {$r['ag']} O.S agendadas)");
+            $msg = mes_nome($mesX) . " lido do IXC (só leitura): {$r['venda']} vendas (deste mês e do anterior), {$r['sup']} O.S de suporte e {$r['ag']} O.S agendadas.";
+        } elseif (in_array($a, ['ger_regras', 'ger_tipos', 'ger_assuntos', 'ger_tipos_analise', 'ger_descons', 'ger_descons_tirar', 'ger_fechar', 'ger_reabrir'], true)) {
+            if (!$admin) throw new RuntimeException('Só o gestor admin muda as regras, desconsidera itens e fecha o mês do índice do gerente.');
+            $mesX = (string)($_POST['mes'] ?? '');
+            if ($a === 'ger_regras') {
+                ger_regras_salvar($_POST);
+                registrar($quem, 'salvou regras do índice do gerente');
+                $msg = 'Regras salvas. O índice dos meses abertos já usa a regra nova.';
+            } elseif ($a === 'ger_tipos') {
+                $n = ger_tipos_salvar((array)($_POST['t'] ?? []));
+                registrar($quem, 'salvou tipos de O.S do índice do gerente', "$n assunto(s) contam");
+                $msg = "Tipos salvos: $n assunto(s) contam. Clique em \"Atualizar do IXC\" para ler as O.S dos assuntos que você mudou.";
+            } elseif ($a === 'ger_assuntos') {
+                $n = ger_assuntos_ixc();
+                registrar($quem, 'carregou assuntos de O.S do IXC (índice do gerente)', (string)$n);
+                $msg = "$n assuntos carregados do IXC. Escolha o setor de cada um e salve.";
+            } elseif ($a === 'ger_tipos_analise') {
+                $n = ger_tipos_da_analise();
+                registrar($quem, 'copiou tipos de O.S da análise da instalação (índice do gerente)', (string)$n);
+                $msg = $n ? "$n assunto(s) da Análise da instalação viraram Suporte e contam como retorno. Confira e salve se quiser mudar." : 'Nenhum assunto marcado como "conta" na Análise da instalação.';
+            } elseif ($a === 'ger_descons' || $a === 'ger_descons_tirar') {
+                $ch = (string)($_POST['chave'] ?? '');
+                ger_descons_salvar($mesX, $ch, (string)($_POST['motivo'] ?? ''), $quem, $a === 'ger_descons_tirar');
+                registrar($quem, $a === 'ger_descons' ? 'desconsiderou item do índice do gerente' : 'voltou a contar item do índice do gerente', mes_nome($mesX) . " $ch" . ($a === 'ger_descons' ? ': ' . (string)($_POST['motivo'] ?? '') : ''));
+                $msg = $a === 'ger_descons' ? 'Item desconsiderado. A nota já foi recalculada.' : 'O item voltou a contar.';
+            } elseif ($a === 'ger_fechar') {
+                $r = ger_fechar($mesX, $quem);
+                registrar($quem, 'fechou o índice do gerente', mes_nome($mesX) . ': nota ' . $r['indice'] . ', bônus R$ ' . brl(number_format($r['valor'], 2, '.', '')));
+                $msg = mes_nome($mesX) . ' fechado: nota ' . str_replace('.', ',', (string)$r['indice']) . ', bônus R$ ' . brl(number_format($r['valor'], 2, '.', '')) . '.';
+            } else {
+                ger_reabrir($mesX);
+                registrar($quem, 'reabriu o índice do gerente', mes_nome($mesX));
+                $msg = mes_nome($mesX) . ' reaberto.';
+            }
         } elseif ($a === 'rh_lanc_salvar') {
             $rhForm = (array)($_POST['l'] ?? []);
             if (!in_array((string)($rhForm['tipo'] ?? ''), $rhTipos, true)) throw new RuntimeException('Você não tem permissão para esse tipo de lançamento.');
@@ -1032,11 +1074,12 @@ $AREA_PAG = ['vendas' => 'vendas.lista', 'excluir' => 'vendas.lista', 'mes' => '
     'recolhimentos' => 'rec.lista', 'rec_teste' => 'rec.teste', 'rec_dash' => 'rec.dash', 'rec_comissao' => 'rec.com', 'instalacoes' => 'inst.lista', 'inst_comissao' => 'inst.com', 'inst_analise' => 'inst.analise', 'inst_rank' => 'inst.rank',
     'rh_lancar' => 'rh.lanc', 'rh_fecha' => 'rh.fecha', 'rh_func' => 'rh.func', 'rh_cfg' => 'admin', 'recibos' => 'recibos', 'auditoria' => 'recibos.audit',
     'serv' => 'serv.saldo', 'serv_extrato' => 'serv.saldo', 'serv_lista' => 'serv.saldo', 'serv_lancar' => 'serv', 'serv_cad' => 'serv.cad', 'colab' => 'cfg.colab', 'rixc' => 'admin', 'aluguel' => 'aluguel.ver', 'credito' => 'cred.ver', 'fornecedores' => 'forn.ver',
+    'gerente' => 'ger.ver',
     'dre' => 'dre.ver', 'dre_altas' => 'dre.ver', 'dre_sim' => 'dre.ver', 'dre_cfg' => 'dre.cfg'];
 if (!isset($AREA_PAG[$p])) $p = 'vendas';
 if ($logado && $p !== 'trocar' && ($_GET['p'] ?? '') === '' && !$pode('vendas.lista')) {
     // tela inicial: a primeira opção liberada, na ordem do menu
-    foreach (['dash', 'mes', 'comissoes', 'planilha', 'recolhimentos', 'rec_teste', 'rec_dash', 'rec_comissao', 'instalacoes', 'inst_analise', 'inst_rank', 'inst_comissao', 'rh_lancar', 'rh_fecha', 'rh_func', 'serv', 'serv_lancar', 'serv_cad', 'aluguel', 'credito', 'fornecedores', 'dre', 'recibos', 'auditoria', 'gestores', 'vendedores', 'planos', 'colab'] as $pg)
+    foreach (['dash', 'mes', 'comissoes', 'planilha', 'recolhimentos', 'rec_teste', 'rec_dash', 'rec_comissao', 'instalacoes', 'inst_analise', 'inst_rank', 'inst_comissao', 'gerente', 'rh_lancar', 'rh_fecha', 'rh_func', 'serv', 'serv_lancar', 'serv_cad', 'aluguel', 'credito', 'fornecedores', 'dre', 'recibos', 'auditoria', 'gestores', 'vendedores', 'planos', 'colab'] as $pg)
         if ($pode($AREA_PAG[$pg])) { $p = $pg; break; }
 }
 if ($logado && $AREA_PAG[$p] !== '' && !($AREA_PAG[$p] === 'admin' ? $admin : $pode($AREA_PAG[$p]))) $p = 'sem';
@@ -1085,6 +1128,7 @@ $ICONES = [
     'rec_teste' => '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/><path d="M7.5 15h9"/>',
     'rec_comissao' => '<circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.5-1-1.6-1.5-3-1.5-1.8 0-3 .9-3 2.1 0 2.9 6 1.6 6 4.6 0 1.3-1.3 2.3-3 2.3-1.5 0-2.7-.6-3.2-1.7M12 6.5V8m0 9v1.5"/>',
     'instalacao' => '<path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    'oper' => '<path d="M12 14l4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0"/><circle cx="12" cy="14" r="1.5"/>',
     'permissoes' => '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     'recibos' => '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
     'serv' => '<path d="M2 21h20M5 21V9l3-2v14M16 21V9l3-2v14M8 10h8M8 14h8"/>',
@@ -1425,6 +1469,7 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
     . $grupo('vendas', 'Vendas', [['vendas', 'Vendas', $pode('vendas.lista'), ['vendas', 'excluir']], ['mes', 'Vendas do mês', $pode('vendas.mes')], ['comissoes', 'Comissões', $pode('com.lista')], ['planilha', 'Comissões planilha', $pode('com.planilha')] /* PLANILHA-TEMP */, ['importar', 'Importar vendas', $admin]])
     . $grupo('recolhimento', 'Recolhimento', [['recolhimentos', 'Recolhimentos', $pode('rec.lista')], ['rec_teste', 'Teste de equipamentos', $pode('rec.teste')], ['rec_dash', 'Relatório dos testes', $pode('rec.dash')], ['rec_comissao', 'Comissão', $pode('rec.com')]])
     . $grupo('instalacao', 'Instalação', [['instalacoes', 'Instalações concluídas', $pode('inst.lista')], ['inst_analise', 'Análise da instalação', $pode('inst.analise')], ['inst_rank', 'Melhores técnicos', $pode('inst.rank')], ['inst_comissao', 'Comissões', $pode('inst.com')]])
+    . $grupo('oper', 'Operações', [['gerente', 'Índice do gerente', $pode('ger.ver')]])
     . $grupo('rh', 'RH', [['rh_lancar', 'Lançamentos', $pode('rh.lanc')], ['rh_fecha', 'Fechamento do mês', $pode('rh.fecha')], ['rh_func', 'Funcionários', $pode('rh.func')], ['rh_cfg', 'Feriados e valores', $admin]])
     . $grupo('serv', 'Serviços em execução', [['serv', 'Saldos', $pode('serv.saldo'), ['serv', 'serv_extrato']], ['serv_lancar', 'Lançar', $pode('serv.lanc') || $pode('serv.pag')], ['serv_lista', 'Serviços lançados', $pode('serv.saldo')], ['serv_cad', 'Equipes, obras, cabos e preços', $pode('serv.cad')]])
     . ($pode('aluguel.ver') ? $aba('aluguel', 'Controle de aluguel') : '')
@@ -2843,6 +2888,10 @@ table.rd td.n,table.rd th.n{text-align:right;font-variant-numeric:tabular-nums;w
   </div>
   <?php endif ?>
 
+<?php elseif ($p === 'gerente'):
+    // ---- índice do gerente de operações (bônus) ----
+    require __DIR__ . '/../../lib/gerente_tela.php';
+?>
 <?php elseif ($p === 'inst_comissao'):
     $mesesI = inst_meses();
     $mesI = preg_match('/^\d{4}-\d{2}$/', (string)($_GET['mes'] ?? '')) ? (string)$_GET['mes'] : date('Y-m');

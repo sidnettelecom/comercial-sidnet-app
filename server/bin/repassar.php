@@ -47,6 +47,24 @@ if (destino() === 'ixc' && (!is_file($marca) || time() - (int)filemtime($marca) 
     }
 }
 
+// a cada 6 horas: índice do gerente de operações (pedido do ALEX, 2026-12-05), só leitura no IXC.
+// Lê o mês atual e, nos primeiros 10 dias, o mês passado (que ainda não foi fechado na tela).
+$marca = dirname(config()['banco']) . '/gerente.ultima';
+if (destino() === 'ixc' && (!is_file($marca) || time() - (int)filemtime($marca) >= 6 * 3600)) {
+    touch($marca);
+    try {
+        require_once __DIR__ . '/../lib/gerente.php';
+        ger_tabela();
+        foreach (array_unique([date('Y-m'), date('Y-m', strtotime('-10 day'))]) as $mG) {
+            if (ger_fechado($mG)) continue;
+            $r = ger_atualizar($mG);
+            echo date('Y-m-d H:i:s') . " índice do gerente $mG: {$r['venda']} vendas, {$r['sup']} O.S de suporte, {$r['ag']} agendadas" . PHP_EOL;
+        }
+    } catch (Throwable $e) {
+        echo date('Y-m-d H:i:s') . ' índice do gerente: ' . $e->getMessage() . PHP_EOL;
+    }
+}
+
 // a cada 6 horas: DRE (pedido do ALEX, 2026-11-29). Só depois que alguém puxou um mês pela tela; só leitura no IXC.
 $marca = dirname(config()['banco']) . '/dre.ultima';
 if (destino() === 'ixc' && (!is_file($marca) || time() - (int)filemtime($marca) >= 6 * 3600)) {

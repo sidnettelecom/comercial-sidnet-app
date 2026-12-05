@@ -16,6 +16,7 @@ const PERM_ARVORE = [
     'com' => ['Comissões', ['com.lista' => ['Comissões', []], 'com.planilha' => ['Comissões planilha', []]]],
     'rec' => ['Recolhimento', ['rec.lista' => ['Recolhimentos (lançar O.S)', []], 'rec.teste' => ['Teste de equipamentos', []], 'rec.dash' => ['Relatório dos testes (funcionando, defeito e descarte por ONU, Roteador e ONT; marcar o tipo de cada modelo)', []], 'rec.com' => ['Comissão do recolhimento', []]]],
     'inst' => ['Instalação', ['inst.lista' => ['Instalações concluídas (lançar O.S)', []], 'inst.com' => ['Comissões da instalação', []], 'inst.analise' => ['Análise da instalação (O.S depois da instalação; decidir pagar ou não)', []], 'inst.rank' => ['Melhores técnicos (ranking; a comissão só aparece para quem vê Comissões da instalação)', []]]],
+    'ger' => ['Operações', ['ger.ver' => ['Índice do gerente de operações (ver a nota, o que tirou pontos e mês a mês; regras, desconsiderar e fechar o mês só o admin)', []]]],
     'rh' => ['RH', [
         'rh.lanc' => ['Lançamentos', [
             'rh.lanc.horas' => ['Horas informais', []],
